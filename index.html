@@ -4941,6 +4941,51 @@
       }
       var data = load();
       function save() { mem = data; try { localStorage.setItem(KEY, JSON.stringify(data)) } catch (e) { } }
+
+      /* ---------- auto-save progres lengkap (Misi 1-3 & Game Final) ---------- */
+      var AUTOSAVE_KEY = 'mak_autosave_v1', autoRestoring = false;
+      function loadAutoStore() {
+        try { return JSON.parse(localStorage.getItem(AUTOSAVE_KEY) || '{}') || {}; } catch (e) { return {}; }
+      }
+      var autoStore = loadAutoStore();
+      function saveAutoStore() {
+        try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(autoStore)); } catch (e) {}
+      }
+      function autoPlayerKey() { return pkey(data.name) || '__anon__'; }
+      function getAutoSession(create) {
+        if (!autoStore.sessions || typeof autoStore.sessions !== 'object') autoStore.sessions = {};
+        var k = autoPlayerKey();
+        var s = autoStore.sessions[k];
+        if (!s && create) {
+          s = autoStore.sessions[k] = {
+            screen: 'menu', briefIdx: 0, activeExamIdx: null, exams: {},
+            adv: { playerPos: { x: 48, y: 58 }, curArea: null, areas: {}, prog: {} }
+          };
+        }
+        if (s) {
+          s.exams = s.exams || {};
+          s.adv = s.adv || { playerPos: { x: 48, y: 58 }, curArea: null, areas: {}, prog: {} };
+          s.adv.areas = s.adv.areas || {};
+          s.adv.prog = s.adv.prog || {};
+        }
+        return s || null;
+      }
+      function cloneJSON(o) {
+        try { return JSON.parse(JSON.stringify(o)); } catch (e) { return o; }
+      }
+      function saveExamAuto() {
+        if (!S || !S.exam) return;
+        var ses = getAutoSession(true);
+        ses.activeExamIdx = S.i;
+        ses.exams[S.i] = {
+          i: S.i, idx: S.idx, exam: true, review: !!S.review,
+          ans: cloneJSON(S.ans || []), lay: cloneJSON(S.lay || []),
+          hints: cloneJSON(S.hints || []), warn: cloneJSON(S.warn || null),
+          elapsedMs: S.review ? (S.elapsedMs || Math.max(0, (S.tEnd || Date.now()) - S.t0)) : Math.max(0, Date.now() - S.t0),
+          res: cloneJSON(S.res || []), score: S.score || 0, per: S.per, tEnd: S.tEnd || null
+        };
+        saveAutoStore();
+      }
       function pkey(n) { return String(n || '').trim().toLowerCase().replace(/\s+/g, ' ') }
       function getPassingScore() { return Number(data.kkm) || 60 }
       function isLevelPassed(l) { return !!(l && (l.passed || l.best >= getPassingScore())) }
@@ -5314,6 +5359,12 @@
         Object.keys(screens).forEach(function (k) { screens[k].hidden = k !== name });
         stage.className = 'stage s-' + name;
         if (name !== 'quiz' && timer) { clearInterval(timer); timer = null }
+        if (!autoRestoring) {
+          var ses = getAutoSession(true);
+          ses.screen = name;
+          if (name === 'advMap' && ses.adv) ses.adv.curArea = null;
+          saveAutoStore();
+        }
         window.scrollTo({ top: 0 });
       }
       function closeModal() { $('#modal').hidden = true; $('#panel').innerHTML = '' }
@@ -5850,17 +5901,36 @@
         $('#brSdg').innerHTML = sdgHtml + esdHtml;
         $('#brMission').textContent = b.mission;
         $('#brGo').onclick = function () { startLevel(i) };
+        var ses = getAutoSession(true);
+        ses.briefIdx = i;
+        saveAutoStore();
         show('brief')
       }
       $('#brBack').onclick = function () { renderLevels(); show('levels') };
 
       /* ---------- level mode ujian: jawaban baru dibahas setelah semua soal dikirim ---------- */
-      function startExam(i) {
+      function startExam(i, forceFresh) {
         var n = LEVELS[i].qs.length;
-        S = { i: i, idx: 0, exam: true, review: false, ans: [], lay: [], hints: [], warn: null, t0: Date.now(), res: [], score: 0, per: 100 / n, phase: 'answer', check: null };
+        var ses = getAutoSession(true);
+        var saved = (!forceFresh && ses.exams && ses.exams[i] && !isLevelPassed(lvOf(i))) ? ses.exams[i] : null;
+        if (saved) {
+          S = {
+            i: i, idx: saved.idx || 0, exam: true, review: !!saved.review,
+            ans: cloneJSON(saved.ans || []), lay: cloneJSON(saved.lay || []),
+            hints: cloneJSON(saved.hints || []), warn: saved.warn || null,
+            t0: (saved.tEnd || Date.now()) - (saved.elapsedMs || 0),
+            elapsedMs: saved.elapsedMs || 0, tEnd: saved.tEnd || null,
+            res: cloneJSON(saved.res || []), score: saved.score || 0, per: saved.per || (100 / n),
+            phase: 'answer', check: null
+          };
+        } else {
+          S = { i: i, idx: 0, exam: true, review: false, ans: [], lay: [], hints: [], warn: null, t0: Date.now(), res: [], score: 0, per: 100 / n, phase: 'answer', check: null };
+        }
         show('quiz'); $('#qTitle').textContent = 'Level ' + (i + 1) + ' : ' + LEVELS[i].name;
         $('#actBtn').hidden = true; $('#examNav').hidden = false;
-        clearInterval(timer); timer = setInterval(tick, 1000); tick(); renderExam()
+        clearInterval(timer);
+        if (!S.review) { timer = setInterval(tick, 1000); }
+        tick(); renderExam(); saveExamAuto()
       }
       function exAnswered(k) {
         var q = LEVELS[S.i].qs[k], st = S.ans[k]; if (!st) return false;
@@ -5898,7 +5968,8 @@
         }
         $('#exDots').innerHTML = h;
         $('#exPrev').disabled = S.idx === 0; $('#exNext').disabled = S.idx === n - 1;
-        $('#exSubmit').textContent = S.review ? 'Lihat Skor' : 'Kirim Jawaban'
+        $('#exSubmit').textContent = S.review ? 'Lihat Skor' : 'Kirim Jawaban';
+        saveExamAuto()
       }
       function renderExam() {
         var L = LEVELS[S.i], q = L.qs[S.idx], n = L.qs.length;
@@ -6065,7 +6136,8 @@
           if (S.hints[k] && pts > 0) pts = Math.max(0, pts - 5);
           S.score += pts; S.res.push({ topic: L.qs[k].topic, ok: g.full, part: !g.full && g.ok > 0, pts: pts, tags: L.qs[k].tags || [] })
         }
-        clearInterval(timer); timer = null; S.tEnd = Date.now(); S.review = true; S.idx = 0; S.warn = null;
+        clearInterval(timer); timer = null; S.tEnd = Date.now(); S.elapsedMs = Math.max(0, S.tEnd - S.t0); S.review = true; S.idx = 0; S.warn = null;
+        saveExamAuto();
         tone([523, 659, 784]); renderExam(); window.scrollTo({ top: 0 })
       }
       $('#exPrev').onclick = function () { if (S && S.idx > 0) { S.idx--; renderExam() } };
@@ -6242,30 +6314,22 @@
         }
       }
       $('#actBtn').onclick = function () { if (S.phase === 'answer' && S.check) { S.check(); return } next() };
-      $('#hintBtn').onclick = function () { if (!S) return; if (S.exam) { if (S.review) return; S.hints[S.idx] = true; setBubble('<b>Petunjuk:</b> ' + esc(S.q.hint) + '<span class="hint-note">Petunjuk dipakai: skor soal ini dipotong 5 jika jawabanmu benar.</span>'); return } if (S.locked) return; S.hinted = true; setBubble('<b>Petunjuk:</b> ' + esc(S.q.hint) + '<span class="hint-note">Petunjuk dipakai: jawaban benar bernilai 15 poin.</span>') };
+      $('#hintBtn').onclick = function () { if (!S) return; if (S.exam) { if (S.review) return; S.hints[S.idx] = true; setBubble('<b>Petunjuk:</b> ' + esc(S.q.hint) + '<span class="hint-note">Petunjuk dipakai: skor soal ini dipotong 5 jika jawabanmu benar.</span>'); saveExamAuto(); return } if (S.locked) return; S.hinted = true; setBubble('<b>Petunjuk:</b> ' + esc(S.q.hint) + '<span class="hint-note">Petunjuk dipakai: jawaban benar bernilai 15 poin.</span>') };
       function next() { S.idx++; if (S.idx >= LEVELS[S.i].qs.length) finish(); else renderQ() }
       $('#qClose').onclick = function () {
-        openModal('<h2>Keluar dari level?</h2><p>Progres soal di level ini tidak disimpan.</p><div class="row"><button class="btn-blue" id="mStay">Lanjut main</button><button class="btn-yellow danger btn-small" id="mLeave">Keluar</button></div>');
+        openModal('<h2>Keluar dari level?</h2><p>Progres jawabanmu tersimpan otomatis di perangkat ini.</p><div class="row"><button class="btn-blue" id="mStay">Lanjut main</button><button class="btn-yellow danger btn-small" id="mLeave">Keluar</button></div>');
         $('#mStay').onclick = closeModal; $('#mLeave').onclick = function () { closeModal(); renderLevels(); show('levels') }
       };
 
       /* ---------- hasil ---------- */
       function starsFor(score) { return score >= 90 ? 3 : score >= 60 ? 2 : score >= 40 ? 1 : 0 }
-      function finish() {
-        clearInterval(timer); timer = null;
-        var secs = Math.floor(((S.tEnd || Date.now()) - S.t0) / 1000), score = S.score, st = starsFor(score), p = player(true), lv = p.lv[S.i];
-        var pass = (score >= getPassingScore());
-        lv.attempts = (lv.attempts || 0) + 1;
-        if (score > lv.best || (score === lv.best && (!lv.time || secs < lv.time))) { lv.best = score; lv.time = secs }
-        lv.stars = Math.max(lv.stars, st);
-        if (pass) { lv.passed = true; }
-        save(); syncOnline(p); pushFinal();
-        show('result'); tone(pass ? [523, 659, 784, 1046] : [330, 262]);
-
+      function renderResultView(p, secs) {
+        var score = S.score, st = starsFor(score), pass = (score >= getPassingScore());
+        show('result');
         var titles = pass ? ['Lumayan!', 'Lumayan!', 'Selamat!', 'Luar Biasa!'] : ['Ayo Coba Lagi!'];
         $('#resTitle').textContent = titles[st] || (pass ? 'Selamat!' : 'Ayo Coba Lagi!');
 
-        var last = S.i === LEVELS.length - 1, sm = playerSummary(p);
+        var last = S.i === LEVELS.length - 1, sm = p ? playerSummary(p) : null;
         if (pass) {
           $('#resSub').textContent = last ? '🏆 Luar biasa! Seluruh misi telah kamu tuntaskan!' : '🎉 Target misi tercapai (KKM: ' + getPassingScore() + ')! Misi ini tuntas (1x pengerjaan).';
         } else {
@@ -6283,7 +6347,6 @@
 
         var ab = $('#againBtn'), nb = $('#nextBtn');
         if (pass) {
-          // Target tercapai -> Hanya 1x pengerjaan, tidak bisa mengulang!
           ab.hidden = true;
           if (!last) {
             nb.hidden = false; $('#nextTxt').textContent = 'Lanjut ke Level Berikutnya';
@@ -6291,14 +6354,31 @@
             nb.hidden = false; $('#nextTxt').textContent = '🎮 Menuju Final Game: Korosi Adventure';
           }
         } else {
-          // Target belum tercapai -> Siswa BISA mencoba kembali sampai tuntas!
           ab.hidden = false;
           ab.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Coba Lagi (Remedial)';
           nb.hidden = true;
         }
       }
-      $('#againBtn').onclick = function () { startLevel(S.i) };
+      function finish() {
+        clearInterval(timer); timer = null;
+        var secs = Math.floor(((S.tEnd || Date.now()) - S.t0) / 1000), score = S.score, st = starsFor(score), p = player(true), lv = p.lv[S.i];
+        var pass = (score >= getPassingScore());
+        lv.attempts = (lv.attempts || 0) + 1;
+        if (score > lv.best || (score === lv.best && (!lv.time || secs < lv.time))) { lv.best = score; lv.time = secs }
+        lv.stars = Math.max(lv.stars, st);
+        if (pass) { lv.passed = true; }
+        save(); syncOnline(p); pushFinal();
+        saveExamAuto();
+        renderResultView(p, secs);
+        tone(pass ? [523, 659, 784, 1046] : [330, 262]);
+      }
+      $('#againBtn').onclick = function () {
+        if (LEVELS[S.i].mode === 'exam') startExam(S.i, true);
+        else startLevel(S.i);
+      };
       $('#nextBtn').onclick = function () {
+        var ses = getAutoSession(false);
+        if (ses && ses.exams) { delete ses.exams[S.i]; ses.activeExamIdx = null; saveAutoStore(); }
         if (S.i < LEVELS.length - 1) openBrief(S.i + 1);
         else { openAdvIntro(); }
       };
@@ -6960,6 +7040,12 @@
         if ($('#advLensPopup')) $('#advLensPopup').hidden = true;
         hideTargetBeacon();
         targetPos = null;
+        if (!autoRestoring) {
+          var ses = getAutoSession(true);
+          ses.adv.playerPos = { x: curPlayerPos.x, y: curPlayerPos.y };
+          ses.adv.curArea = null;
+          saveAutoStore();
+        }
 
         var doneCount = (pr.garden ? 1 : 0) + (pr.field ? 1 : 0) + (pr.gate ? 1 : 0);
         var pct = Math.round((doneCount / 3) * 100);
@@ -7160,6 +7246,9 @@
       var advMaxUnlockedStep = 1;
       var advStepCompleted = {};
       var advSubmittedAnswers = {};
+      var advDrafts = {};
+      var advAreaFeedback = {};
+      var advPillarAwarded = {};
       var advTotalScore = 0;
       var advTagged = {};
       var advMagOn = false;
@@ -7172,6 +7261,39 @@
       var advPairSelected = { left: null, right: null };
       var advPairMatched = {};
 
+      function advDraftOf(areaId) {
+        if (!advDrafts[areaId]) advDrafts[areaId] = {};
+        return advDrafts[areaId];
+      }
+
+      function saveAdvAuto() {
+        if (autoRestoring) return;
+        var ses = getAutoSession(true);
+        ses.adv.playerPos = { x: curPlayerPos.x, y: curPlayerPos.y };
+        ses.adv.prog = cloneJSON(getAdvProgress());
+        if (curAdvArea && ADV_AREAS[curAdvArea]) {
+          ses.adv.curArea = curAdvArea;
+          ses.adv.areas[curAdvArea] = {
+            curStep: curAdvStep,
+            maxUnlocked: advMaxUnlockedStep,
+            completed: cloneJSON(advStepCompleted),
+            score: advTotalScore,
+            rotX: adv3dRotX,
+            rotY: adv3dRotY,
+            tagged: cloneJSON(advTagged),
+            pairSelected: cloneJSON(advPairSelected),
+            pairMatched: cloneJSON(advPairMatched),
+            decisionMade: advDecisionMade,
+            sustainAnswers: cloneJSON(advSustainAnswers),
+            pillarAwarded: cloneJSON(advPillarAwarded[curAdvArea] || {}),
+            drafts: cloneJSON(advDrafts[curAdvArea] || {}),
+            feedback: cloneJSON(advAreaFeedback[curAdvArea] || {}),
+            submitted: cloneJSON(advSubmittedAnswers[curAdvArea] || {})
+          };
+        }
+        saveAutoStore();
+      }
+
       function advSaveAnswer(areaId, stepId, answerData) {
         try {
           var stored = JSON.parse(localStorage.getItem('advAnswers') || '{}');
@@ -7180,15 +7302,26 @@
           localStorage.setItem('advAnswers', JSON.stringify(stored));
           if (!advSubmittedAnswers[areaId]) advSubmittedAnswers[areaId] = {};
           advSubmittedAnswers[areaId][stepId] = stored[areaId][stepId];
+          saveAdvAuto();
         } catch (e) {}
       }
 
-      /* ---- PROGRESS (unchanged API, keeping original) ---- */
+      /* ---- PROGRESS (synced with auto-save) ---- */
       function getAdvProgress() {
-        try { return JSON.parse(localStorage.getItem('advProg') || '{}'); } catch (e) { return {}; }
+        try {
+          var ses = getAutoSession(false);
+          var localPr = JSON.parse(localStorage.getItem('advProg') || '{}');
+          if (ses && ses.adv && ses.adv.prog && Object.keys(ses.adv.prog).length) {
+            return Object.assign({}, localPr, ses.adv.prog);
+          }
+          return localPr;
+        } catch (e) { return {}; }
       }
       function saveAdvProgress(pr) {
         try { localStorage.setItem('advProg', JSON.stringify(pr)); } catch (e) {}
+        var ses = getAutoSession(true);
+        ses.adv.prog = cloneJSON(pr);
+        saveAutoStore();
       }
       function isAllAdvDone() {
         var pr = getAdvProgress();
@@ -7201,16 +7334,29 @@
       }
       function advSetContent(id, h) { var el = document.getElementById(id); if (el) el.innerHTML = h; }
       function advSetText(id, t) { var el = document.getElementById(id); if (el) el.textContent = t; }
-      function advShowFb(type, h) {
+      function advShowFb(type, h, skipSave) {
         var fb = document.getElementById('advFeedbackBox');
         if (!fb) return;
         fb.className = 'adv-feedback-box show ' + type;
         fb.innerHTML = h;
-        fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (!skipSave) {
+          if (curAdvArea && ADV_AREAS[curAdvArea] && ADV_AREAS[curAdvArea].steps[curAdvStep]) {
+            var sid = ADV_AREAS[curAdvArea].steps[curAdvStep].id;
+            if (!advAreaFeedback[curAdvArea]) advAreaFeedback[curAdvArea] = {};
+            advAreaFeedback[curAdvArea][sid] = { type: type, html: h };
+            saveAdvAuto();
+          }
+          fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
       }
-      function advHideFb() {
+      function advHideFb(clearSaved) {
         var fb = document.getElementById('advFeedbackBox');
         if (fb) { fb.className = 'adv-feedback-box'; fb.innerHTML = ''; }
+        if (clearSaved && curAdvArea && ADV_AREAS[curAdvArea] && ADV_AREAS[curAdvArea].steps[curAdvStep]) {
+          var sid = ADV_AREAS[curAdvArea].steps[curAdvStep].id;
+          if (advAreaFeedback[curAdvArea]) delete advAreaFeedback[curAdvArea][sid];
+          saveAdvAuto();
+        }
       }
       function advShowBtn(id, show) {
         var el = document.getElementById(id);
@@ -7220,6 +7366,7 @@
       }
       function advUpdateScore() {
         advSetText('advScoreDisplay', '⭐ Poin: ' + advTotalScore);
+        saveAdvAuto();
       }
 
       /* ---- 3D CANVAS ---- */
@@ -7527,8 +7674,8 @@
           lastX = e.clientX; lastY = e.clientY;
           adv3dDraw();
         });
-        wrap.addEventListener('pointerup', function () { dragging = false; });
-        wrap.addEventListener('pointercancel', function () { dragging = false; });
+        wrap.addEventListener('pointerup', function () { if (dragging) { dragging = false; saveAdvAuto(); } });
+        wrap.addEventListener('pointercancel', function () { if (dragging) { dragging = false; saveAdvAuto(); } });
       }
 
       /* ---- HOTSPOT OVERLAY ---- */
@@ -7580,6 +7727,7 @@
               else if (advTagged[hs.id] === 'rust') advTagged[hs.id] = 'clean';
               else delete advTagged[hs.id];
               advRenderHotspots(tagMode);
+              saveAdvAuto();
               tone([440, 554]);
             };
           }
@@ -7627,6 +7775,7 @@
         if (area && area.steps[stepIdx]) advStepCompleted[area.steps[stepIdx].id] = true;
         advMaxUnlockedStep = Math.max(advMaxUnlockedStep, stepIdx + 1);
         advRenderSteps();
+        saveAdvAuto();
         var nextBtn = document.getElementById('advNextStepBtn');
         if (!nextBtn) return;
         nextBtn.hidden = false;
@@ -7637,7 +7786,7 @@
       }
 
       /* ---- RUN STEP ---- */
-      function advRunStep(stepIdx) {
+      function advRunStep(stepIdx, isRestore) {
         var area = ADV_AREAS[curAdvArea];
         if (!area || !area.steps[stepIdx]) return;
         if (stepIdx > advMaxUnlockedStep) {
@@ -7648,7 +7797,7 @@
         curAdvStep = stepIdx;
         var step = area.steps[stepIdx];
         advSetText('advActivityTitle', step.title);
-        advHideFb();
+        advHideFb(false);
         advRenderSteps();
         var checkBtn = document.getElementById('advCheckBtn');
         if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '📩 Kirim Jawaban'; checkBtn.onclick = null; }
@@ -7663,7 +7812,12 @@
         var fn = 'advStep_' + curAdvArea + '_' + step.id;
         if (typeof window[fn] === 'function') window[fn](area, step, stepIdx);
         else if (step.id === 'result') advShowResult(area);
+        if (isRestore && advAreaFeedback[curAdvArea] && advAreaFeedback[curAdvArea][step.id]) {
+          var sfb = advAreaFeedback[curAdvArea][step.id];
+          advShowFb(sfb.type, sfb.html, true);
+        }
         adv3dDraw();
+        saveAdvAuto();
       }
 
       /* ---- SHARED STEP HELPERS ---- */
@@ -7706,7 +7860,8 @@
       function advSetupDecisionStep(area, stepIdx, nextLabel, instructionText, tagPrefix) {
         advRenderHotspots(false);
         var stepId = area.steps[stepIdx].id;
-        var selectedIdx = -1;
+        var draft = advDraftOf(area.id);
+        var selectedIdx = (typeof draft.decide === 'number') ? draft.decide : -1;
         advDecisionMade = !!advStepCompleted[stepId];
         advSetText('advActivityInstruction', instructionText + ' Klik salah satu kartu, lalu tekan "Kirim Jawaban".');
         advSetContent('advActivityContent', '<div class="adv-decision-visual-grid">' +
@@ -7722,21 +7877,30 @@
         if (advStepCompleted[stepId]) {
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, nextLabel);
-          document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) {
+          var sub = advSubmittedAnswers[area.id] && advSubmittedAnswers[area.id][stepId] && advSubmittedAnswers[area.id][stepId].answer;
+          var cardsDone = document.querySelectorAll('.adv-dec-card');
+          cardsDone.forEach(function (c, ci) {
             if (area.decisions[ci].ok) c.classList.add('correct');
+            else if (sub && area.decisions[ci].id === sub.id && !sub.ok) c.classList.add('wrong');
           });
-          advShowFb('success', '<b>✓ Keputusan Tersimpan.</b> Kamu dapat melanjutkan ke tahap berikutnya.');
+          advShowFb('success', '<b>✓ Keputusan Tersimpan.</b> Kamu dapat melanjutkan ke tahap berikutnya.', true);
           return;
         }
 
+        if (selectedIdx >= 0) {
+          var preCard = document.querySelector('.adv-dec-card[data-idx="' + selectedIdx + '"]');
+          if (preCard) preCard.classList.add('selected');
+        }
         advLockNext(nextLabel);
         advShowBtn('advCheckBtn', true);
         document.querySelectorAll('.adv-dec-card').forEach(function (card) {
           card.onclick = function () {
             if (advDecisionMade) return;
             selectedIdx = +card.dataset.idx;
+            draft.decide = selectedIdx;
             document.querySelectorAll('.adv-dec-card').forEach(function (c) { c.classList.remove('selected'); });
             card.classList.add('selected');
+            saveAdvAuto();
             tone([440, 523]);
           };
         });
@@ -7795,10 +7959,7 @@
         advRenderHotspots(false);
         var pairs = area.matchPairs;
         var alreadyDone = !!advStepCompleted[step.id];
-        if (!alreadyDone) {
-          advPairSelected = { left: null, right: null };
-          advPairMatched = {};
-        } else {
+        if (alreadyDone) {
           pairs.forEach(function (p) { advPairMatched[p.key] = true; });
         }
         advSetText('advActivityInstruction', 'Pasangkan setiap konsep di kiri dengan penjelasannya di kanan! Klik satu item di kiri, lalu klik pasangannya di kanan. Setelah semua cocok, klik "Kirim Jawaban".');
@@ -7828,6 +7989,7 @@
                   advShowFb('info', '<b>✅ Semua pasangan cocok!</b> Klik tombol <b>📩 Kirim Jawaban</b> di bawah untuk menyimpan jawabanmu dan melanjutkan.');
                 }
               } else renderPairs();
+              saveAdvAuto();
             };
           });
         }
@@ -7836,7 +7998,7 @@
         if (alreadyDone) {
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Pilih Tindakan →');
-          advShowFb('success', '<b>🧪 Sempurna!</b> Jawaban identifikasi proses korosi sudah tersimpan.');
+          advShowFb('success', '<b>🧪 Sempurna!</b> Jawaban identifikasi proses korosi sudah tersimpan.', true);
           return;
         }
         advLockNext('Pilih Tindakan →');
@@ -7904,22 +8066,33 @@
       window.advStep_field_factors = function (area, step, stepIdx) {
         advRenderHotspots(false);
         var alreadyDone = !!advStepCompleted[step.id];
+        var draft = advDraftOf(area.id);
         var savedAns = advSubmittedAnswers[area.id] && advSubmittedAnswers[area.id][step.id] && advSubmittedAnswers[area.id][step.id].answer;
         var prevChecked = (savedAns && Array.isArray(savedAns.checked)) ? savedAns.checked : (Array.isArray(savedAns) ? savedAns : []);
+        var draftIdx = Array.isArray(draft.factors) ? draft.factors : null;
+        var cSetInit = new Set(area.factorCorrect);
         advSetText('advActivityInstruction', 'Pilih semua faktor yang MEMPERCEPAT korosi tiang gawang di lapangan terbuka, lalu tekan "Kirim Jawaban". Hati-hati, ada yang bukan faktor utama!');
         advSetContent('advActivityContent',
           '<p style="font-size:0.8rem;color:#5a2e04;margin:0 0 8px;">Centang faktor-faktor yang mempercepat korosi tiang gawang:</p>' +
           '<div class="adv-drag-area">' +
           area.factorItems.map(function (item, idx) {
-            var isPreChecked = alreadyDone && (prevChecked.length ? prevChecked.indexOf(item) !== -1 : area.factorCorrect.indexOf(item) !== -1);
-            return '<label class="adv-factor-pill' + (isPreChecked ? ' matched' : '') + '">' +
+            var isPreChecked = alreadyDone
+              ? (prevChecked.length ? prevChecked.indexOf(item) !== -1 : cSetInit.has(item))
+              : (draftIdx ? draftIdx.indexOf(idx) !== -1 : false);
+            var cls = '';
+            if (alreadyDone && isPreChecked) cls = ' matched';
+            else if (isPreChecked) {
+              if (draft.factorsGraded) cls = cSetInit.has(item) ? ' matched' : ' error';
+              else cls = ' selected';
+            }
+            return '<label class="adv-factor-pill' + cls + '">' +
               '<input type="checkbox" data-idx="' + idx + '" value="' + advEsc(item) + '" style="accent-color:#f59e0b;width:15px;height:15px;"' +
-              (isPreChecked ? ' checked disabled' : '') + '> ' + advEsc(item) + '</label>';
+              (isPreChecked ? ' checked' : '') + (alreadyDone ? ' disabled' : '') + '> ' + advEsc(item) + '</label>';
           }).join('') + '</div>');
         if (alreadyDone) {
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Prediksi Dampak →');
-          advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> Jawaban identifikasi faktor korosi sudah tersimpan.');
+          advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> Jawaban identifikasi faktor korosi sudah tersimpan.', true);
           return;
         }
         var contentEl = document.getElementById('advActivityContent');
@@ -7927,9 +8100,13 @@
         allCbs.forEach(function (cb) {
           cb.onchange = function () {
             var lbl = cb.parentElement;
-            if (!lbl) return;
-            lbl.classList.remove('error', 'matched');
-            lbl.classList.toggle('selected', cb.checked);
+            if (lbl) {
+              lbl.classList.remove('error', 'matched');
+              lbl.classList.toggle('selected', cb.checked);
+            }
+            draft.factors = allCbs.filter(function (c) { return c.checked; }).map(function (c) { return +c.dataset.idx; });
+            draft.factorsGraded = false;
+            saveAdvAuto();
           };
         });
         advLockNext('Prediksi Dampak →');
@@ -7960,13 +8137,17 @@
           rightChecked.forEach(function (x) { if (x.cb.parentElement) x.cb.parentElement.classList.add('matched'); });
           wrongChecked.forEach(function (x) { if (x.cb.parentElement) x.cb.parentElement.classList.add('error'); });
 
+          draft.factors = allCbs.filter(function (c) { return c.checked; }).map(function (c) { return +c.dataset.idx; });
+          draft.factorsGraded = true;
+          advSaveAnswer(area.id, step.id, {
+            checked: checkedItems.map(function (x) { return x.item; }),
+            unchecked: uncheckedItems.map(function (x) { return x.item; }),
+            ok: (wrongChecked.length === 0 && missingRight.length === 0)
+          });
+
           if (wrongChecked.length === 0 && missingRight.length === 0) {
             allCbs.forEach(function (cb) { cb.disabled = true; });
             if (!advStepCompleted[step.id]) { advTotalScore += 15; advUpdateScore(); }
-            advSaveAnswer(area.id, step.id, {
-              checked: checkedItems.map(function (x) { return x.item; }),
-              unchecked: uncheckedItems.map(function (x) { return x.item; })
-            });
             tone([523, 659, 784]);
             advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🌦️ Tepat!</b> Air hujan/asam (elektrolit), sinar UV (merusak lapisan), kelembapan (menjaga elektrolit aktif), garam mineral (meningkatkan konduktivitas), dan benturan fisik (menghilangkan oksida pelindung) semuanya mempercepat korosi tiang gawang. Suhu tinggi di siang hari justru mengeringkan air sehingga menghambat korosi.');
             advShowBtn('advCheckBtn', false);
@@ -7985,18 +8166,24 @@
 
       window.advStep_field_predict = function (area, step, stepIdx) {
         advRenderHotspots(false);
-        var selectedIdx = -1;
+        var draft = advDraftOf(area.id);
+        var selectedIdx = (typeof draft.predict === 'number') ? draft.predict : -1;
         advSetText('advActivityInstruction', 'Berdasarkan pemahamanmu tentang faktor korosi, pilih SATU pernyataan yang paling BENAR, lalu tekan "Kirim Jawaban":');
         advSetContent('advActivityContent', area.predictOptions.map(function (o, i) {
-          return '<div class="adv-id-item" data-idx="' + i + '" style="text-align:left;padding:10px 14px;margin-bottom:7px;cursor:pointer;border-radius:12px;">' + advEsc(o.text) + '</div>';
+          var cls = '';
+          if (selectedIdx === i) {
+            cls = draft.predictGraded ? (o.correct ? 'matched' : 'error') : 'selected';
+          }
+          return '<div class="adv-id-item ' + cls + '" data-idx="' + i + '" style="text-align:left;padding:10px 14px;margin-bottom:7px;cursor:pointer;border-radius:12px;">' + advEsc(o.text) + '</div>';
         }).join(''));
         if (advStepCompleted[step.id]) {
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Pilih Pencegahan →');
           document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (el) {
+            el.classList.remove('selected', 'error');
             if (area.predictOptions[+el.dataset.idx].correct) el.classList.add('matched');
           });
-          advShowFb('success', '<b>✓ Prediksi Tersimpan.</b> Kamu dapat melanjutkan ke pemilihan metode pencegahan.');
+          advShowFb('success', '<b>✓ Prediksi Tersimpan.</b> Kamu dapat melanjutkan ke pemilihan metode pencegahan.', true);
           return;
         }
         advLockNext('Pilih Pencegahan →');
@@ -8004,8 +8191,11 @@
         document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (el) {
           el.onclick = function () {
             selectedIdx = +el.dataset.idx;
+            draft.predict = selectedIdx;
+            draft.predictGraded = false;
             document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (e) { e.classList.remove('selected', 'matched', 'error'); });
             el.classList.add('selected');
+            saveAdvAuto();
             tone([440, 523]);
           };
         });
@@ -8020,9 +8210,10 @@
           var opt = area.predictOptions[selectedIdx];
           items.forEach(function (e) { e.classList.remove('selected', 'matched', 'error'); });
           el.classList.add(opt.correct ? 'matched' : 'error');
+          draft.predictGraded = true;
+          advSaveAnswer(area.id, step.id, { text: opt.text, ok: opt.correct });
           if (opt.correct) {
             if (!advStepCompleted[step.id]) { advTotalScore += 10; advUpdateScore(); }
-            advSaveAnswer(area.id, step.id, opt.text);
             tone([523, 659, 784]);
             advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🔮 Prediksi Tepat!</b> Hujan lebih asam (pH rendah, [H⁺] tinggi) meningkatkan konduktivitas elektrolit dan mempercepat reaksi katodik: O₂ + 4H⁺ + 4e⁻ → 2H₂O, sehingga korosi pada tiang yang tidak terlindungi semakin masif.');
             advShowBtn('advCheckBtn', false);
@@ -8069,7 +8260,8 @@
       window.advStep_gate_identify = function (area, step, stepIdx) {
         advRenderHotspots(false);
         var facts = area.analysisFacts;
-        var selFacts = {};
+        var draft = advDraftOf(area.id);
+        var selFacts = (draft.identify && typeof draft.identify === 'object') ? draft.identify : {};
         var submitted = !!advStepCompleted[step.id];
         if (submitted) facts.forEach(function (f, i) { if (f.isCorrect) selFacts[i] = true; });
         advSetText('advActivityInstruction', 'Dari pernyataan-pernyataan berikut, pilih yang BENAR-BENAR menyebabkan atau mempercepat korosi pada gerbang sekolah (bisa lebih dari satu), lalu tekan "Kirim Jawaban":');
@@ -8087,6 +8279,9 @@
               el.onclick = function () {
                 var idx = +el.dataset.idx;
                 selFacts[idx] = !selFacts[idx];
+                draft.identify = Object.assign({}, selFacts);
+                draft.identifyGraded = false;
+                saveAdvAuto();
                 tone([440, 523]);
                 renderFacts(false);
               };
@@ -8094,11 +8289,11 @@
           }
         }
         advSetContent('advActivityContent', '<div id="advFactsList"></div>');
-        renderFacts(submitted);
+        renderFacts(submitted || !!draft.identifyGraded);
         if (submitted) {
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Pilih Tindakan →');
-          advShowFb('success', '<b>✓ Analisis Tersimpan.</b> Kamu dapat melanjutkan ke pemilihan tindakan.');
+          advShowFb('success', '<b>✓ Analisis Tersimpan.</b> Kamu dapat melanjutkan ke pemilihan tindakan.', true);
           return;
         }
         advLockNext('Pilih Tindakan →');
@@ -8117,11 +8312,16 @@
             return;
           }
           var maxC = facts.filter(function (f) { return f.isCorrect; }).length;
+          draft.identify = Object.assign({}, selFacts);
+          draft.identifyGraded = true;
           renderFacts(true);
+          advSaveAnswer(area.id, step.id, {
+            selected: Object.keys(selFacts).filter(function (k) { return selFacts[k]; }),
+            ok: (cOk === maxC && wrong === 0)
+          });
           if (cOk === maxC && wrong === 0) {
             submitted = true;
             if (!advStepCompleted[step.id]) { advTotalScore += 15; advUpdateScore(); }
-            advSaveAnswer(area.id, step.id, Object.keys(selFacts).filter(function (k) { return selFacts[k]; }));
             tone([523, 659, 784]);
             advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🧪 Analisis Sempurna!</b> Gesekan mekanis menghilangkan lapisan oksida pelindung, kelembapan konstan di roda rel menyediakan elektrolit, dan dua logam berbeda (misalnya besi-tembaga) memicu korosi galvanik. Suhu tinggi di siang hari justru mengeringkan air → menghambat korosi.');
             advShowBtn('advCheckBtn', false);
@@ -8144,10 +8344,13 @@
       window.advStep_gate_consider = function (area, step, stepIdx) {
         advRenderHotspots(false);
         var pillars = area.sustainPillars;
+        var draft = advDraftOf(area.id);
         var alreadyDone = !!advStepCompleted[step.id];
-        if (!alreadyDone) advSustainAnswers = {};
-        else pillars.forEach(function (p, pi) { advSustainAnswers[pi] = p.correct; });
-        var pillarAwarded = {};
+        if (alreadyDone) {
+          pillars.forEach(function (p, pi) { advSustainAnswers[pi] = p.correct; });
+        }
+        if (!advPillarAwarded[area.id]) advPillarAwarded[area.id] = {};
+        var pillarAwarded = advPillarAwarded[area.id];
         advSetText('advActivityInstruction', 'Untuk setiap dimensi keberlanjutan, pilih pernyataan yang paling tepat menggambarkan keunggulan pelumasan gemuk tahan air, lalu tekan "Kirim Jawaban":');
         function renderPillars(gradedMap) {
           var html = pillars.map(function (p, pi) {
@@ -8168,6 +8371,8 @@
               el.onclick = function () {
                 var pi = +el.dataset.pi, oi = +el.dataset.oi;
                 advSustainAnswers[pi] = oi;
+                draft.considerGraded = false;
+                saveAdvAuto();
                 tone([440, 523]);
                 renderPillars(null);
               };
@@ -8181,10 +8386,15 @@
           renderPillars(allGraded);
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Lihat Hasil →');
-          advShowFb('success', '<b>♻️ Analisis Keberlanjutan Tersimpan.</b> Kamu dapat melihat hasil akhir.');
+          advShowFb('success', '<b>♻️ Analisis Keberlanjutan Tersimpan.</b> Kamu dapat melihat hasil akhir.', true);
           return;
         }
-        renderPillars(null);
+        var restoreGraded = null;
+        if (draft.considerGraded) {
+          restoreGraded = {};
+          pillars.forEach(function (p, pi) { if (advSustainAnswers[pi] !== undefined) restoreGraded[pi] = true; });
+        }
+        renderPillars(restoreGraded);
         advLockNext('Lihat Hasil →');
         advShowBtn('advCheckBtn', true);
         document.getElementById('advCheckBtn').onclick = function () {
@@ -8207,6 +8417,7 @@
               }
             }
           });
+          draft.considerGraded = true;
           renderPillars(gradedMap);
           advSaveAnswer(area.id, step.id, Object.assign({}, advSustainAnswers));
           if (rightCount === pillars.length) {
@@ -8260,18 +8471,41 @@
       var advResizeBound = false;
       function openAdvArea(areaKey) {
         curAdvArea = areaKey;
-        curAdvStep = 0;
-        advMaxUnlockedStep = 1;
-        advStepCompleted = {};
-        advTotalScore = 0;
-        advTagged = {};
-        advSustainAnswers = {};
-        advPairSelected = { left: null, right: null };
-        advPairMatched = {};
-        advDecisionMade = false;
-        adv3dRotX = 20; adv3dRotY = -15;
         var area = ADV_AREAS[areaKey];
         if (!area) return;
+        var ses = getAutoSession(true);
+        var savedArea = (ses.adv && ses.adv.areas) ? ses.adv.areas[areaKey] : null;
+        if (savedArea) {
+          curAdvStep = (typeof savedArea.curStep === 'number') ? savedArea.curStep : 0;
+          advMaxUnlockedStep = (typeof savedArea.maxUnlocked === 'number') ? savedArea.maxUnlocked : 1;
+          advStepCompleted = cloneJSON(savedArea.completed || {});
+          advTotalScore = savedArea.score || 0;
+          advTagged = cloneJSON(savedArea.tagged || {});
+          advSustainAnswers = cloneJSON(savedArea.sustainAnswers || {});
+          advPairSelected = cloneJSON(savedArea.pairSelected || { left: null, right: null });
+          advPairMatched = cloneJSON(savedArea.pairMatched || {});
+          advDecisionMade = !!savedArea.decisionMade;
+          adv3dRotX = (typeof savedArea.rotX === 'number') ? savedArea.rotX : 20;
+          adv3dRotY = (typeof savedArea.rotY === 'number') ? savedArea.rotY : -15;
+          advPillarAwarded[areaKey] = cloneJSON(savedArea.pillarAwarded || {});
+          advDrafts[areaKey] = cloneJSON(savedArea.drafts || {});
+          advAreaFeedback[areaKey] = cloneJSON(savedArea.feedback || {});
+          advSubmittedAnswers[areaKey] = cloneJSON(savedArea.submitted || {});
+        } else {
+          curAdvStep = 0;
+          advMaxUnlockedStep = 1;
+          advStepCompleted = {};
+          advTotalScore = 0;
+          advTagged = {};
+          advSustainAnswers = {};
+          advPairSelected = { left: null, right: null };
+          advPairMatched = {};
+          advDecisionMade = false;
+          adv3dRotX = 20; adv3dRotY = -15;
+          advPillarAwarded[areaKey] = {};
+          advDrafts[areaKey] = {};
+          advAreaFeedback[areaKey] = {};
+        }
         var pr = getAdvProgress();
         var isDone = !!pr[areaKey];
         advSetText('advPlayTitle', area.title);
@@ -8300,7 +8534,7 @@
           area.steps.forEach(function (s) { advStepCompleted[s.id] = true; });
           advRenderSteps();
           advShowResult(area);
-        } else advRunStep(0);
+        } else advRunStep(curAdvStep, !!savedArea);
       }
 
 
@@ -8312,10 +8546,10 @@
       /* ---------- Event Bindings Final Game ---------- */
       function areAllLevelsDone() {
         try {
+          if ([0, 1, 2].every(function (k) { return isLevelPassed(lvOf(k)); })) return true;
           var saved = localStorage.getItem('mak_scores');
           if (!saved) return false;
           var scores = JSON.parse(saved);
-          // Check if all 3 levels (0, 1, 2) have been passed
           if (!Array.isArray(scores)) return false;
           var passed = [false, false, false];
           scores.forEach(function(s) {
@@ -8488,7 +8722,70 @@
       $('#advVicMapBtn').onclick = openAdvMap;
       $('#advVicMenuBtn').onclick = function () { show('menu'); };
 
-      init(); show('menu'); initShared();
+      function restoreAutoSave() {
+        try {
+          var ses = getAutoSession(false);
+          if (!ses) return false;
+          if (ses.adv) {
+            if (ses.adv.playerPos) curPlayerPos = cloneJSON(ses.adv.playerPos);
+            if (ses.adv.prog && Object.keys(ses.adv.prog).length) {
+              try { localStorage.setItem('advProg', JSON.stringify(ses.adv.prog)); } catch (e) {}
+            }
+          }
+          if (!ses.screen || ses.screen === 'menu') return false;
+          autoRestoring = true;
+          var scr = ses.screen;
+          if (scr === 'levels') {
+            if (!player(false)) { autoRestoring = false; return false; }
+            renderLevels(); show('levels');
+          } else if (scr === 'brief') {
+            var bi = (typeof ses.briefIdx === 'number' && LEVELS[ses.briefIdx]) ? ses.briefIdx : 0;
+            openBrief(bi);
+          } else if (scr === 'quiz') {
+            var exIdx = ses.activeExamIdx;
+            if (exIdx !== null && exIdx !== undefined && ses.exams && ses.exams[exIdx]) {
+              startExam(exIdx, false);
+            } else { autoRestoring = false; return false; }
+          } else if (scr === 'result') {
+            var rIdx = ses.activeExamIdx;
+            var savedEx = (rIdx !== null && rIdx !== undefined && ses.exams) ? ses.exams[rIdx] : null;
+            if (savedEx) {
+              S = {
+                i: savedEx.i, idx: savedEx.idx || 0, exam: true, review: !!savedEx.review,
+                ans: cloneJSON(savedEx.ans || []), lay: cloneJSON(savedEx.lay || []),
+                hints: cloneJSON(savedEx.hints || []), warn: null,
+                t0: (savedEx.tEnd || Date.now()) - (savedEx.elapsedMs || 0),
+                elapsedMs: savedEx.elapsedMs || 0, tEnd: savedEx.tEnd || Date.now(),
+                res: cloneJSON(savedEx.res || []), score: savedEx.score || 0,
+                per: savedEx.per || (100 / LEVELS[savedEx.i].qs.length),
+                phase: 'answer', check: null
+              };
+              var secs = Math.floor((S.elapsedMs || 0) / 1000);
+              renderResultView(player(false), secs);
+            } else { autoRestoring = false; return false; }
+          } else if (scr === 'advIntro') {
+            openAdvIntro();
+          } else if (scr === 'advMap') {
+            openAdvMap();
+          } else if (scr === 'advPlay') {
+            var ak = ses.adv && ses.adv.curArea;
+            if (ak && ADV_AREAS[ak]) openAdvArea(ak);
+            else openAdvMap();
+          } else if (scr === 'advVictory') {
+            openAdvVictory();
+          } else {
+            autoRestoring = false;
+            return false;
+          }
+          autoRestoring = false;
+          return true;
+        } catch (e) {
+          autoRestoring = false;
+          return false;
+        }
+      }
+
+      init(); if (!restoreAutoSave()) { show('menu'); } initShared();
       if (getSyncUrl()) { fetchOnlineScores(); }
     })();
   </script>
