@@ -7143,6 +7143,8 @@
       var advMagOn = false;
       var adv3dRotX = 20;
       var adv3dRotY = -15;
+      var advProjectedHotspots = {};
+      var advCurTagMode = false;
       var advDecisionMade = false;
       var advSustainAnswers = {};
       var advPairSelected = { left: null, right: null };
@@ -7192,9 +7194,27 @@
         var canvas = document.getElementById('adv3dCanvas');
         if (!canvas) return;
         var wrap = canvas.parentElement;
-        canvas.width = wrap.clientWidth || 500;
-        canvas.height = Math.min(canvas.width * 0.5, 280);
-        wrap.style.height = canvas.height + 'px';
+        var w = wrap.clientWidth || 500;
+        var h = Math.round(Math.max(180, Math.min(w * 0.5, 290)));
+        canvas.width = w;
+        canvas.height = h;
+        canvas.style.width = '100%';
+        canvas.style.height = h + 'px';
+        wrap.style.height = 'auto';
+      }
+
+      function adv3dHotspotBaseSize(W, H) {
+        return Math.round(Math.max(28, Math.min(46, Math.min(W * 0.068, H * 0.165))));
+      }
+
+      function adv3dSetAnchor(id, x, y, size, W, H) {
+        advProjectedHotspots[id] = {
+          x: x,
+          y: y,
+          xPct: (x / W) * 100,
+          yPct: (y / H) * 100,
+          size: size
+        };
       }
 
       function adv3dDraw() {
@@ -7203,10 +7223,12 @@
         var ctx = canvas.getContext('2d');
         var W = canvas.width, H = canvas.height;
         ctx.clearRect(0, 0, W, H);
+        advProjectedHotspots = {};
         var rx = adv3dRotX, ry = adv3dRotY;
         if (curAdvArea === 'garden') adv3dGarden(ctx, W, H, rx, ry);
         else if (curAdvArea === 'field') adv3dField(ctx, W, H, rx, ry);
         else if (curAdvArea === 'gate') adv3dGate(ctx, W, H, rx, ry);
+        advUpdateHotspotPositions();
       }
 
       function adv3dGarden(ctx, W, H, rx, ry) {
@@ -7217,13 +7239,13 @@
         var gnd = ctx.createLinearGradient(0, H * 0.58, 0, H);
         gnd.addColorStop(0, '#5a9e3c'); gnd.addColorStop(1, '#3c7a28');
         ctx.fillStyle = gnd; ctx.fillRect(0, H * 0.58, W, H);
-        var n = 8, bW = 13, fW = W * 0.78, sX = W * 0.11;
+        var n = 8, bW = Math.max(9, Math.round(W * 0.016)), fW = W * 0.78, sX = W * 0.11;
         var gndY = H * 0.63 - pY * 0.3, topY = H * 0.22 - pY * 0.5, midY = H * 0.45 - pY * 0.3;
         function gX(i) { return sX + (fW / (n - 1)) * i + pX * (i - n / 2) * 0.04; }
         ctx.beginPath(); ctx.moveTo(gX(0), topY); ctx.lineTo(gX(n - 1), topY + pX * 0.05);
-        ctx.lineWidth = 10; ctx.strokeStyle = '#5a3a1a'; ctx.stroke();
+        ctx.lineWidth = Math.max(7, Math.round(H * 0.036)); ctx.strokeStyle = '#5a3a1a'; ctx.stroke();
         ctx.beginPath(); ctx.moveTo(gX(0), midY); ctx.lineTo(gX(n - 1), midY + pX * 0.04);
-        ctx.lineWidth = 8; ctx.strokeStyle = '#5a3a1a'; ctx.stroke();
+        ctx.lineWidth = Math.max(6, Math.round(H * 0.028)); ctx.strokeStyle = '#5a3a1a'; ctx.stroke();
         for (var i = 0; i < n; i++) {
           var bx = gX(i), isR = (i === 2 || i === 3 || i === 5);
           ctx.beginPath(); ctx.moveTo(bx, topY - 10); ctx.lineTo(bx, gndY);
@@ -7246,97 +7268,141 @@
             ctx.fillStyle = 'rgba(249,115,22,0.35)'; ctx.fill();
           }
         }
-        ctx.fillStyle = '#3d2711'; ctx.fillRect(sX - 10, gndY - 4, fW + 20, 10);
+        var gRailLeft = gX(0) - 10, gRailRight = gX(n - 1) + 10;
+        ctx.fillStyle = '#3d2711'; ctx.fillRect(gRailLeft, gndY - 4, gRailRight - gRailLeft, 10);
         // Flowers
-        [[sX + 30, gndY + 12], [sX + 90, gndY + 8], [W - sX - 50, gndY + 15]].forEach(function (f) {
+        [[gX(0) + 30, gndY + 12], [gX(1) + 20, gndY + 8], [gX(n - 1) - 35, gndY + 15]].forEach(function (f) {
           ctx.beginPath(); ctx.arc(f[0], f[1], 6, 0, Math.PI * 2); ctx.fillStyle = '#f9a8d4'; ctx.fill();
           ctx.beginPath(); ctx.moveTo(f[0], f[1] + 6); ctx.lineTo(f[0], f[1] + 20);
           ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2; ctx.stroke();
         });
         adv3dArc(ctx, W, H, ry);
+
+        var bs = adv3dHotspotBaseSize(W, H);
+        adv3dSetAnchor('joint', gX(3), midY + pX * 0.04 * (3 / (n - 1)), bs, W, H);
+        adv3dSetAnchor('lower', gX(2), midY + (gndY - midY) * 0.62, bs, W, H);
+        adv3dSetAnchor('upper', gX(4), topY + (midY - topY) * 0.42, bs, W, H);
+        adv3dSetAnchor('paint', (gX(6) + gX(7)) / 2, midY + pX * 0.04 * (6.5 / (n - 1)), bs, W, H);
       }
 
       function adv3dField(ctx, W, H, rx, ry) {
-        var pX = ry * 1.2;
-        var sky = ctx.createLinearGradient(0, 0, 0, H * 0.5);
+        var pX = ry * 1.2, pY = rx * 0.4;
+        var sky = ctx.createLinearGradient(0, 0, 0, H * 0.56 - pY * 0.25);
         sky.addColorStop(0, '#60a5fa'); sky.addColorStop(1, '#bae6fd');
-        ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H * 0.5);
-        var gnd = ctx.createLinearGradient(0, H * 0.48, 0, H);
+        ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H * 0.56 - pY * 0.25);
+        var gndTop = H * 0.52 - pY * 0.25;
+        var gnd = ctx.createLinearGradient(0, gndTop, 0, H);
         gnd.addColorStop(0, '#4ade80'); gnd.addColorStop(0.5, '#22c55e'); gnd.addColorStop(1, '#15803d');
-        ctx.fillStyle = gnd; ctx.fillRect(0, H * 0.48, W, H);
-        var gY = H * 0.52, gpX = W * 0.18, gpW = W * 0.28, gpH = H * 0.42;
+        ctx.fillStyle = gnd; ctx.fillRect(0, gndTop, W, H - gndTop);
+
+        var gY = H * 0.56 - pY * 0.25, gpX = W * 0.16 + pX * 0.1, gpW = W * 0.28, gpH = H * 0.42;
         var gpTop = gY - gpH;
         var rg2 = ctx.createLinearGradient(gpX, 0, gpX + 10, 0);
         rg2.addColorStop(0, '#7c2d12'); rg2.addColorStop(0.4, '#c2410c'); rg2.addColorStop(1, '#9a3412');
-        ctx.lineWidth = 10;
-        ctx.beginPath(); ctx.moveTo(gpX + pX * 0.1, gY); ctx.lineTo(gpX + pX * 0.1, gpTop); ctx.strokeStyle = rg2; ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(gpX + gpW + pX * 0.1, gY); ctx.lineTo(gpX + gpW + pX * 0.1, gpTop); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(gpX + pX * 0.1, gpTop); ctx.lineTo(gpX + gpW + pX * 0.1, gpTop); ctx.stroke();
-        for (var ri = 0; ri < 4; ri++) {
-          ctx.beginPath(); ctx.arc(gpX + Math.random() * gpW + pX * 0.1, gpTop + Math.random() * gpH * 0.7, 4 + Math.random() * 5, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(249,115,22,0.5)'; ctx.fill();
-        }
-        var gpX2 = W * 0.74;
-        var mg2 = ctx.createLinearGradient(gpX2, 0, gpX2 + 12, 0);
+        ctx.lineWidth = Math.max(7, Math.round(W * 0.012));
+        ctx.beginPath(); ctx.moveTo(gpX, gY); ctx.lineTo(gpX, gpTop); ctx.strokeStyle = rg2; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gpX + gpW, gY); ctx.lineTo(gpX + gpW, gpTop); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gpX, gpTop); ctx.lineTo(gpX + gpW, gpTop); ctx.stroke();
+
+        // Fixed rust spots attached to goalpost bars
+        [
+          [gpX, gpTop + gpH * 0.28, 6],
+          [gpX + gpW * 0.32, gpTop, 5.5],
+          [gpX + gpW * 0.72, gpTop, 6.5],
+          [gpX + gpW, gpTop + gpH * 0.55, 6]
+        ].forEach(function (sp) {
+          ctx.beginPath(); ctx.arc(sp[0], sp[1], sp[2], 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(249,115,22,0.6)'; ctx.fill();
+        });
+
+        var gpX2 = W * 0.76 + pX * 0.06;
+        var poleTop = gY - H * 0.44;
+        var mg2 = ctx.createLinearGradient(gpX2 - 5, 0, gpX2 + 6, 0);
         mg2.addColorStop(0, '#475569'); mg2.addColorStop(0.5, '#cbd5e1'); mg2.addColorStop(1, '#94a3b8');
-        ctx.beginPath(); ctx.moveTo(gpX2, gY); ctx.lineTo(gpX2, gY - H * 0.5); ctx.lineWidth = 10; ctx.strokeStyle = mg2; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gpX2, gY); ctx.lineTo(gpX2, poleTop); ctx.lineWidth = Math.max(7, Math.round(W * 0.012)); ctx.strokeStyle = mg2; ctx.stroke();
         ctx.fillStyle = '#1e3a5f'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText('GALVANIS', gpX2, gY - H * 0.52);
-        var bX = W * 0.46, bY = gY + H * 0.1;
-        ctx.fillStyle = '#7c2d12'; ctx.fillRect(bX, bY - 8, W * 0.14, 10);
-        ctx.fillStyle = '#5a3a1a'; ctx.fillRect(bX + 5, bY + 2, 10, 20); ctx.fillRect(bX + W * 0.14 - 15, bY + 2, 10, 20);
+        ctx.fillText('GALVANIS', gpX2, poleTop - 6);
+
+        var bX = W * 0.48 + pX * 0.16, bW = W * 0.16, bY = gY + H * 0.14;
+        ctx.fillStyle = '#7c2d12'; ctx.fillRect(bX, bY - 8, bW, 10);
+        var legW = Math.max(6, Math.round(W * 0.012));
+        ctx.fillStyle = '#5a3a1a'; ctx.fillRect(bX + 5, bY + 2, legW, 20); ctx.fillRect(bX + bW - 5 - legW, bY + 2, legW, 20);
         ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
-        ctx.beginPath(); ctx.moveTo(W / 2, gY); ctx.lineTo(W / 2, H); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(W / 2 + pX * 0.08, gY); ctx.lineTo(W / 2 + pX * 0.14, H); ctx.stroke(); ctx.setLineDash([]);
         adv3dArc(ctx, W, H, ry);
+
+        var bs = adv3dHotspotBaseSize(W, H);
+        adv3dSetAnchor('goalpost', gpX, gpTop + gpH * 0.42, bs, W, H);
+        adv3dSetAnchor('bench', bX + bW * 0.5, bY, bs, W, H);
+        adv3dSetAnchor('galv', gpX2, gY - H * 0.22, bs, W, H);
       }
 
       function adv3dGate(ctx, W, H, rx, ry) {
-        var pX = ry * 1.2;
-        var sky = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+        var pX = ry * 1.2, pY = rx * 0.35;
+        var sky = ctx.createLinearGradient(0, 0, 0, H * 0.62 - pY * 0.3);
         sky.addColorStop(0, '#fbbf24'); sky.addColorStop(1, '#fde68a');
-        ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H * 0.55);
-        ctx.fillStyle = '#d97706'; ctx.fillRect(0, H * 0.54, W, H);
-        var gndY = H * 0.6, pW = 24, pLeft = W * 0.1, pRight = W * 0.88;
+        ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H * 0.62 - pY * 0.3);
+        var gndStart = H * 0.6 - pY * 0.3;
+        ctx.fillStyle = '#d97706'; ctx.fillRect(0, gndStart, W, H - gndStart);
+
+        var gndY = H * 0.68 - pY * 0.3;
+        var pW = Math.min(24, Math.max(12, Math.round(W * 0.032)));
+        var pLeft = W * 0.1 + pX * 0.05, pRight = W * 0.88 + pX * 0.05;
+        var pTop = H * 0.1 - pY * 0.35;
         [pLeft, pRight].forEach(function (px) {
           var pg = ctx.createLinearGradient(px, 0, px + pW, 0);
           pg.addColorStop(0, '#6b7280'); pg.addColorStop(0.4, '#d1d5db'); pg.addColorStop(1, '#6b7280');
-          ctx.fillStyle = pg; ctx.fillRect(px + pX * 0.05, H * 0.08, pW, gndY - H * 0.08);
-          ctx.fillStyle = '#374151'; ctx.fillRect(px - 3 + pX * 0.05, H * 0.06, pW + 6, 10);
+          ctx.fillStyle = pg; ctx.fillRect(px, pTop, pW, gndY - pTop);
+          ctx.fillStyle = '#374151'; ctx.fillRect(px - 3, pTop - 6, pW + 6, 10);
         });
-        var panW = (W * 0.75) / 2, panTop = H * 0.12, panBot = gndY - 14, panH = panBot - panTop, bars = 6;
+
+        var innerStart = pLeft + pW + 4, innerEnd = pRight - 4;
+        var panW = (innerEnd - innerStart) / 2;
+        var panTop = H * 0.15 - pY * 0.4, panBot = gndY - 14, panH = panBot - panTop, bars = 6;
+        var barW = Math.max(6, Math.min(10, Math.round(panW / bars * 0.42)));
         for (var half = 0; half < 2; half++) {
-          var panX = pLeft + pW + 4 + half * panW + pX * (half === 0 ? 0.08 : 0.12);
+          var panX = innerStart + half * panW + pX * (half === 0 ? 0.03 : 0.07);
           [panTop, panTop + panH * 0.33, panTop + panH * 0.66, panBot].forEach(function (ry2) {
             var r2 = ctx.createLinearGradient(panX, ry2, panX + panW, ry2);
             r2.addColorStop(0, '#1e293b'); r2.addColorStop(0.5, '#475569'); r2.addColorStop(1, '#1e293b');
             ctx.fillStyle = r2; ctx.fillRect(panX, ry2, panW, 8);
           });
           for (var b = 0; b < bars; b++) {
-            var bx2 = panX + b * (panW / bars) + panW / bars / 2 - 5;
+            var bx2 = panX + b * (panW / bars) + panW / bars / 2 - barW / 2;
             var isR2 = (half === 0 && (b === 1 || b === 4)) || (half === 1 && b === 2);
-            var vg = ctx.createLinearGradient(bx2, 0, bx2 + 10, 0);
+            var vg = ctx.createLinearGradient(bx2, 0, bx2 + barW, 0);
             if (isR2) { vg.addColorStop(0, '#7c2d12'); vg.addColorStop(0.5, '#c2410c'); vg.addColorStop(1, '#9a3412'); }
             else { vg.addColorStop(0, '#1e293b'); vg.addColorStop(0.5, '#475569'); vg.addColorStop(1, '#334155'); }
-            ctx.fillStyle = vg; ctx.fillRect(bx2, panTop, 10, panH);
+            ctx.fillStyle = vg; ctx.fillRect(bx2, panTop, barW, panH);
           }
         }
         var rg3 = ctx.createLinearGradient(0, gndY - 12, 0, gndY + 2);
         rg3.addColorStop(0, '#d1d5db'); rg3.addColorStop(1, '#6b7280');
         ctx.fillStyle = rg3; ctx.fillRect(pLeft, gndY - 12, pRight - pLeft + pW, 14);
-        var wX = pLeft + pW + panW + pX * 0.1, wY = gndY - 7;
-        ctx.beginPath(); ctx.arc(wX, wY, 11, 0, Math.PI * 2);
-        var wg = ctx.createRadialGradient(wX - 3, wY - 3, 2, wX, wY, 11);
+        var wX = innerStart + panW + pX * 0.05, wY = gndY - 7;
+        var wR = Math.max(8, Math.min(11, Math.round(H * 0.04)));
+        ctx.beginPath(); ctx.arc(wX, wY, wR, 0, Math.PI * 2);
+        var wg = ctx.createRadialGradient(wX - 3, wY - 3, 2, wX, wY, wR);
         wg.addColorStop(0, '#d97706'); wg.addColorStop(0.5, '#92400e'); wg.addColorStop(1, '#451a03');
         ctx.fillStyle = wg; ctx.fill();
-        ctx.beginPath(); ctx.arc(wX, wY, 5, 0, Math.PI * 2); ctx.fillStyle = '#1e293b'; ctx.fill();
-        var hX = pLeft + pW + 4 + pX * 0.08;
+        ctx.beginPath(); ctx.arc(wX, wY, Math.max(3, Math.round(wR * 0.45)), 0, Math.PI * 2); ctx.fillStyle = '#1e293b'; ctx.fill();
+        var hX = innerStart + pX * 0.03;
+        var hR = Math.max(7, Math.min(10, Math.round(H * 0.036)));
         [panTop + panH * 0.2, panTop + panH * 0.6].forEach(function (hY) {
-          var hg = ctx.createRadialGradient(hX, hY, 2, hX, hY, 10);
+          var hg = ctx.createRadialGradient(hX, hY, 2, hX, hY, hR);
           hg.addColorStop(0, '#fbbf24'); hg.addColorStop(0.4, '#c2410c'); hg.addColorStop(1, '#7c2d12');
-          ctx.beginPath(); ctx.arc(hX, hY, 10, 0, Math.PI * 2); ctx.fillStyle = hg; ctx.fill();
-          ctx.beginPath(); ctx.arc(hX, hY, 4, 0, Math.PI * 2); ctx.fillStyle = '#7c2d12'; ctx.fill();
+          ctx.beginPath(); ctx.arc(hX, hY, hR, 0, Math.PI * 2); ctx.fillStyle = hg; ctx.fill();
+          ctx.beginPath(); ctx.arc(hX, hY, Math.max(3, Math.round(hR * 0.4)), 0, Math.PI * 2); ctx.fillStyle = '#7c2d12'; ctx.fill();
         });
         adv3dArc(ctx, W, H, ry);
+
+        var bs = adv3dHotspotBaseSize(W, H);
+        var panX0 = innerStart + pX * 0.03;
+        var panX1 = innerStart + panW + pX * 0.07;
+        adv3dSetAnchor('hinge', hX, panTop + panH * 0.6, Math.round(bs * 0.88), W, H);
+        adv3dSetAnchor('panel', panX0 + 3 * (panW / bars) + panW / bars / 2, panTop + panH * 0.33 + 4, bs, W, H);
+        adv3dSetAnchor('wheel', wX, wY, Math.round(bs * 0.9), W, H);
+        adv3dSetAnchor('joint', panX1 + 2 * (panW / bars) + panW / bars / 2, panTop + panH * 0.66 + 4, Math.round(bs * 0.92), W, H);
       }
 
       function adv3dArc(ctx, W, H, ry) {
@@ -7362,23 +7428,30 @@
           toggle.classList.toggle('on', advMagOn);
           if (!advMagOn) mag.classList.remove('visible');
         };
+        if (wrap.dataset.magBound) return;
+        wrap.dataset.magBound = '1';
         function handleMove(clientX, clientY) {
           if (!advMagOn) return;
           var rect = wrap.getBoundingClientRect();
-          var px = ((clientX - rect.left) / rect.width) * 100;
-          var py = ((clientY - rect.top) / rect.height) * 100;
-          px = Math.max(5, Math.min(95, px));
-          py = Math.max(5, Math.min(95, py));
+          if (!rect.width || !rect.height) return;
+          var cx = clientX - rect.left;
+          var cy = clientY - rect.top;
+          var px = Math.max(5, Math.min(95, (cx / rect.width) * 100));
+          var py = Math.max(5, Math.min(95, (cy / rect.height) * 100));
           mag.style.left = px + '%'; mag.style.top = py + '%';
           mag.classList.add('visible');
           var area = ADV_AREAS[curAdvArea];
           var nearest = null, bestD = 9999;
+          var hitRadius = Math.max(48, Math.min(rect.width, rect.height) * 0.24);
           if (area && area.hotspots) {
             area.hotspots.forEach(function (hs) {
-              var dx = hs.x - px, dy = hs.y - py, d = Math.sqrt(dx * dx + dy * dy);
+              var pt = advProjectedHotspots[hs.id];
+              var hx = pt ? (pt.xPct / 100) * rect.width : (hs.x / 100) * rect.width;
+              var hy = pt ? (pt.yPct / 100) * rect.height : (hs.y / 100) * rect.height;
+              var dx = hx - cx, dy = hy - cy, d = Math.sqrt(dx * dx + dy * dy);
               if (d < bestD) { bestD = d; nearest = hs; }
             });
-            if (bestD > 20) nearest = null;
+            if (bestD > hitRadius) nearest = null;
           }
           var glassEl = document.getElementById('advMagnifierGlass');
           if (glassEl) {
@@ -7390,7 +7463,11 @@
           }
         }
         wrap.addEventListener('mousemove', function (e) { handleMove(e.clientX, e.clientY); });
+        wrap.addEventListener('touchstart', function (e) {
+          if (advMagOn && e.touches.length > 0) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
         wrap.addEventListener('touchmove', function (e) {
+          if (!advMagOn) return;
           e.preventDefault();
           if (e.touches.length > 0) handleMove(e.touches[0].clientX, e.touches[0].clientY);
         }, { passive: false });
@@ -7399,16 +7476,19 @@
       /* ---- 3D ROTATION ---- */
       function advInit3dRotation() {
         var wrap = document.getElementById('adv3dViewerWrap');
-        if (!wrap) return;
+        if (!wrap || wrap.dataset.rotBound) return;
+        wrap.dataset.rotBound = '1';
         var dragging = false, lastX = 0, lastY = 0;
         wrap.addEventListener('pointerdown', function (e) {
           if (advMagOn) return;
+          if (e.target && e.target.closest && e.target.closest('.adv-hotspot-area')) return;
           dragging = true; lastX = e.clientX; lastY = e.clientY;
-          wrap.setPointerCapture(e.pointerId);
+          try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
         });
         wrap.addEventListener('pointermove', function (e) {
           if (!dragging || advMagOn) return;
           adv3dRotY += (e.clientX - lastX) * 0.4;
+          adv3dRotY = Math.max(-85, Math.min(85, adv3dRotY));
           adv3dRotX += (e.clientY - lastY) * 0.25;
           adv3dRotX = Math.max(-40, Math.min(50, adv3dRotX));
           lastX = e.clientX; lastY = e.clientY;
@@ -7416,25 +7496,50 @@
         });
         wrap.addEventListener('pointerup', function () { dragging = false; });
         wrap.addEventListener('pointercancel', function () { dragging = false; });
-        wrap.addEventListener('touchstart', function (e) { if (e.touches.length === 1 && !advMagOn) dragging = true; }, { passive: true });
-        wrap.addEventListener('touchend', function () { dragging = false; });
       }
 
       /* ---- HOTSPOT OVERLAY ---- */
+      function advUpdateHotspotPositions() {
+        var overlay = document.getElementById('advHotspotOverlay');
+        if (!overlay || !curAdvArea) return;
+        var area = ADV_AREAS[curAdvArea];
+        if (!area || !area.hotspots) return;
+        var children = overlay.children;
+        for (var i = 0; i < children.length; i++) {
+          var div = children[i];
+          var hsId = div.dataset.hsId;
+          var pt = advProjectedHotspots[hsId];
+          if (pt) {
+            div.style.left = pt.xPct.toFixed(3) + '%';
+            div.style.top = pt.yPct.toFixed(3) + '%';
+            div.style.width = pt.size + 'px';
+            div.style.height = pt.size + 'px';
+            var iconEl = div.querySelector('.adv-hotspot-icon');
+            if (iconEl) iconEl.style.fontSize = Math.round(pt.size * 0.42) + 'px';
+          }
+        }
+      }
+
       function advRenderHotspots(tagMode) {
         var overlay = document.getElementById('advHotspotOverlay');
         if (!overlay || !curAdvArea) return;
         var area = ADV_AREAS[curAdvArea];
         if (!area || !area.hotspots) return;
+        advCurTagMode = !!tagMode;
         overlay.innerHTML = '';
         overlay.style.pointerEvents = tagMode ? 'all' : 'none';
+        overlay.style.zIndex = '10';
         area.hotspots.forEach(function (hs) {
-          var size = 48;
+          var pt = advProjectedHotspots[hs.id];
+          var xPct = pt ? pt.xPct : hs.x;
+          var yPct = pt ? pt.yPct : hs.y;
+          var size = pt ? pt.size : 42;
           var div = document.createElement('div');
+          div.dataset.hsId = hs.id;
           div.className = 'adv-hotspot-area' + (tagMode ? ' ' + hs.type : '');
           if (advTagged[hs.id]) div.classList.add('tagged', advTagged[hs.id]);
-          div.style.cssText = 'position:absolute;left:' + hs.x + '%;top:' + hs.y + '%;width:' + size + 'px;height:' + size + 'px;transform:translate(-50%,-50%);';
-          div.innerHTML = '<span class="adv-hotspot-icon">' + (advTagged[hs.id] ? (advTagged[hs.id] === 'rust' ? '🔴' : '✅') : (tagMode ? '?' : '')) + '</span>';
+          div.style.cssText = 'position:absolute;left:' + xPct.toFixed(3) + '%;top:' + yPct.toFixed(3) + '%;width:' + size + 'px;height:' + size + 'px;transform:translate(-50%,-50%);';
+          div.innerHTML = '<span class="adv-hotspot-icon" style="font-size:' + Math.round(size * 0.42) + 'px;">' + (advTagged[hs.id] ? (advTagged[hs.id] === 'rust' ? '🔴' : '✅') : (tagMode ? '?' : '')) + '</span>';
           if (tagMode) {
             div.style.pointerEvents = 'all';
             div.onclick = function () {
@@ -7624,6 +7729,7 @@
       };
 
       window.advStep_field_factors = function (area) {
+        advRenderHotspots(false);
         advSetText('advActivityInstruction', 'Pilih semua faktor yang MEMPERCEPAT korosi tiang gawang di lapangan terbuka. Hati-hati, ada yang bukan faktor utama!');
         advSetContent('advActivityContent',
           '<p style="font-size:0.8rem;color:#5a2e04;margin:0 0 8px;">Centang faktor-faktor yang mempercepat korosi tiang gawang:</p>' +
@@ -7810,6 +7916,7 @@
       };
 
       window.advStep_gate_consider = function (area) {
+        advRenderHotspots(false);
         advSustainAnswers = {};
         var pillars = area.sustainPillars;
         advSetText('advActivityInstruction', 'Untuk setiap dimensi keberlanjutan, pilih pernyataan yang paling tepat menggambarkan keunggulan pelumasan gemuk tahan air:');
@@ -7884,6 +7991,7 @@
       }
 
       /* ---- MASTER openAdvArea ---- */
+      var advResizeBound = false;
       function openAdvArea(areaKey) {
         curAdvArea = areaKey;
         curAdvStep = 0;
@@ -7900,16 +8008,26 @@
         var isDone = !!pr[areaKey];
         advSetText('advPlayTitle', area.title);
         advUpdateScore();
+        show('advPlay');
         adv3dSetup();
         advInit3dRotation();
         advInitMagnifier();
+        if (!advResizeBound) {
+          advResizeBound = true;
+          window.addEventListener('resize', function () {
+            var playEl = document.getElementById('advPlay');
+            if (playEl && !playEl.hidden && curAdvArea) {
+              adv3dSetup();
+              adv3dDraw();
+            }
+          });
+        }
         adv3dDraw();
         // Show hint then fade
         var hint = document.getElementById('advRotateHint');
         if (hint) { hint.style.animation = 'none'; void hint.offsetWidth; hint.style.animation = 'hintFade 3.5s ease-in-out forwards'; }
         if (isDone) { advRenderSteps(); advShowResult(area); }
         else advRunStep(0);
-        show('advPlay');
       }
 
 
