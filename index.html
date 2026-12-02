@@ -502,6 +502,11 @@
       border: 2px solid #e67e22;
       color: #8c3b00;
     }
+    .adv-feedback-box.info {
+      background: #eff6ff;
+      border: 2px solid #3b82f6;
+      color: #1e3a8a;
+    }
     @keyframes advFadeIn {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
@@ -4445,6 +4450,15 @@
 
     /* Checkbox factor select */
     .adv-drag-area { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .adv-factor-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+      border: 2px solid #d0c2ad; border-radius: 999px; background: #fff;
+      cursor: pointer; font-size: 0.8rem; font-weight: 800; color: #3b1900;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .adv-factor-pill.selected { background: #fef3c7; border-color: #f59e0b; }
+    .adv-factor-pill.matched { background: #f0fdf4; border-color: #22c55e; color: #15803d; }
+    .adv-factor-pill.error { background: #fef2f2; border-color: #ef4444; color: #b91c1c; }
 
     /* Result animation */
     .adv-result-animation {
@@ -7637,7 +7651,7 @@
         advHideFb();
         advRenderSteps();
         var checkBtn = document.getElementById('advCheckBtn');
-        if (checkBtn) { checkBtn.textContent = '📩 Kirim Jawaban'; checkBtn.onclick = null; }
+        if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '📩 Kirim Jawaban'; checkBtn.onclick = null; }
         advShowBtn('advCheckBtn', false);
         advShowBtn('advNextStepBtn', true);
         advShowBtn('advFinishAreaBtn', false);
@@ -7679,7 +7693,7 @@
             }
             advSaveAnswer(area.id, stepId, Object.assign({}, advTagged));
             tone([523, 659, 784, 1046]);
-            advShowFb('success', successMsg.replace('{ok}', ok).replace('{total}', area.hotspots.length));
+            advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> ' + successMsg.replace('{ok}', ok).replace('{total}', area.hotspots.length));
             advShowBtn('advCheckBtn', false);
             advUnlockNext(stepIdx, nextLabel);
           } else {
@@ -7740,11 +7754,12 @@
           cards[selectedIdx].classList.add(dec.ok ? 'correct' : 'wrong');
           if (dec.ok) {
             advTotalScore += 25; advUpdateScore(); tone([523, 659, 784, 1046]);
-            advShowFb('success', '<b>✅ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
+            advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
           } else {
             tone([330, 262]);
-            advShowFb('warning', '<b>⚠️ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
+            advShowFb('warning', '<b>📩 Jawaban Diterima (Evaluasi) — ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
             setTimeout(function () {
+              if (curAdvStep !== stepIdx) return;
               document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) { if (area.decisions[ci].ok) c.classList.add('correct'); });
             }, 900);
           }
@@ -7838,7 +7853,7 @@
           }
           advSaveAnswer(area.id, step.id, pairs.map(function (p) { return p.key; }));
           tone([523, 659, 784, 1046]);
-          advShowFb('success', '<b>🧪 Sempurna!</b> Semua pasangan cocok dan tersimpan! Korosi = reaksi elektrokimia: anoda (besi) → Fe → Fe²⁺ + 2e⁻. Katoda (oksigen) → O₂ + 4e⁻ + 2H₂O → 4OH⁻. Hasilnya: Fe₂O₃·nH₂O (karat merah).');
+          advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🧪 Sempurna!</b> Semua pasangan cocok dan tersimpan! Korosi = reaksi elektrokimia: anoda (besi) → Fe → Fe²⁺ + 2e⁻. Katoda (oksigen) → O₂ + 4e⁻ + 2H₂O → 4OH⁻. Hasilnya: Fe₂O₃·nH₂O (karat merah).');
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Pilih Tindakan →');
         };
@@ -7888,42 +7903,82 @@
 
       window.advStep_field_factors = function (area, step, stepIdx) {
         advRenderHotspots(false);
+        var alreadyDone = !!advStepCompleted[step.id];
+        var savedAns = advSubmittedAnswers[area.id] && advSubmittedAnswers[area.id][step.id] && advSubmittedAnswers[area.id][step.id].answer;
+        var prevChecked = (savedAns && Array.isArray(savedAns.checked)) ? savedAns.checked : (Array.isArray(savedAns) ? savedAns : []);
         advSetText('advActivityInstruction', 'Pilih semua faktor yang MEMPERCEPAT korosi tiang gawang di lapangan terbuka, lalu tekan "Kirim Jawaban". Hati-hati, ada yang bukan faktor utama!');
         advSetContent('advActivityContent',
           '<p style="font-size:0.8rem;color:#5a2e04;margin:0 0 8px;">Centang faktor-faktor yang mempercepat korosi tiang gawang:</p>' +
           '<div class="adv-drag-area">' +
-          area.factorItems.map(function (item) {
-            return '<label style="display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border:2px solid #d0c2ad;border-radius:999px;background:#fff;cursor:pointer;font-size:0.8rem;font-weight:800;">' +
-              '<input type="checkbox" value="' + advEsc(item) + '" style="accent-color:#f59e0b;width:14px;height:14px;"> ' + advEsc(item) + '</label>';
+          area.factorItems.map(function (item, idx) {
+            var isPreChecked = alreadyDone && (prevChecked.length ? prevChecked.indexOf(item) !== -1 : area.factorCorrect.indexOf(item) !== -1);
+            return '<label class="adv-factor-pill' + (isPreChecked ? ' matched' : '') + '">' +
+              '<input type="checkbox" data-idx="' + idx + '" value="' + advEsc(item) + '" style="accent-color:#f59e0b;width:15px;height:15px;"' +
+              (isPreChecked ? ' checked disabled' : '') + '> ' + advEsc(item) + '</label>';
           }).join('') + '</div>');
-        if (advStepCompleted[step.id]) {
+        if (alreadyDone) {
           advShowBtn('advCheckBtn', false);
           advUnlockNext(stepIdx, 'Prediksi Dampak →');
-          advShowFb('success', '<b>✓ Jawaban Faktor Tersimpan.</b> Kamu dapat melanjutkan ke tahap prediksi.');
+          advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> Jawaban identifikasi faktor korosi sudah tersimpan.');
           return;
         }
+        var contentEl = document.getElementById('advActivityContent');
+        var allCbs = contentEl ? Array.from(contentEl.querySelectorAll('input[type="checkbox"][data-idx]')) : [];
+        allCbs.forEach(function (cb) {
+          cb.onchange = function () {
+            var lbl = cb.parentElement;
+            if (!lbl) return;
+            lbl.classList.remove('error', 'matched');
+            lbl.classList.toggle('selected', cb.checked);
+          };
+        });
         advLockNext('Prediksi Dampak →');
         advShowBtn('advCheckBtn', true);
         document.getElementById('advCheckBtn').onclick = function () {
-          var checked = Array.from(document.querySelectorAll('.adv-drag-area input:checked')).map(function (cb) { return cb.value; });
-          if (checked.length === 0) {
+          var checkedItems = [];
+          var uncheckedItems = [];
+          allCbs.forEach(function (cb) {
+            var itemName = area.factorItems[+cb.dataset.idx];
+            if (cb.checked) checkedItems.push({ item: itemName, cb: cb });
+            else uncheckedItems.push({ item: itemName, cb: cb });
+          });
+          if (checkedItems.length === 0) {
             tone([330, 262]);
             advShowFb('warning', '<b>⚠️ Belum Ada Faktor Dipilih!</b> Centang faktor-faktor yang mempercepat korosi lalu tekan <b>📩 Kirim Jawaban</b>.');
             return;
           }
-          var cSet = new Set(area.factorCorrect), sSet = new Set(checked);
-          var allOk = area.factorCorrect.every(function (c) { return sSet.has(c); });
-          var noWrong = checked.every(function (c) { return cSet.has(c); });
-          if (allOk && noWrong) {
+          var cSet = new Set(area.factorCorrect);
+          var rightChecked = checkedItems.filter(function (x) { return cSet.has(x.item); });
+          var wrongChecked = checkedItems.filter(function (x) { return !cSet.has(x.item); });
+          var missingRight = uncheckedItems.filter(function (x) { return cSet.has(x.item); });
+
+          allCbs.forEach(function (cb) {
+            var lbl = cb.parentElement;
+            if (!lbl) return;
+            lbl.classList.remove('selected', 'matched', 'error');
+          });
+          rightChecked.forEach(function (x) { if (x.cb.parentElement) x.cb.parentElement.classList.add('matched'); });
+          wrongChecked.forEach(function (x) { if (x.cb.parentElement) x.cb.parentElement.classList.add('error'); });
+
+          if (wrongChecked.length === 0 && missingRight.length === 0) {
+            allCbs.forEach(function (cb) { cb.disabled = true; });
             if (!advStepCompleted[step.id]) { advTotalScore += 15; advUpdateScore(); }
-            advSaveAnswer(area.id, step.id, checked);
+            advSaveAnswer(area.id, step.id, {
+              checked: checkedItems.map(function (x) { return x.item; }),
+              unchecked: uncheckedItems.map(function (x) { return x.item; })
+            });
             tone([523, 659, 784]);
-            advShowFb('success', '<b>🌦️ Tepat!</b> Air hujan/asam (elektrolit), sinar UV (merusak lapisan), kelembapan (menjaga elektrolit aktif), garam mineral (meningkatkan konduktivitas), dan benturan fisik (menghilangkan oksida pelindung) semuanya mempercepat korosi tiang gawang. Suhu tinggi di siang hari justru mengeringkan air sehingga menghambat korosi.');
+            advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🌦️ Tepat!</b> Air hujan/asam (elektrolit), sinar UV (merusak lapisan), kelembapan (menjaga elektrolit aktif), garam mineral (meningkatkan konduktivitas), dan benturan fisik (menghilangkan oksida pelindung) semuanya mempercepat korosi tiang gawang. Suhu tinggi di siang hari justru mengeringkan air sehingga menghambat korosi.');
             advShowBtn('advCheckBtn', false);
             advUnlockNext(stepIdx, 'Prediksi Dampak →');
+          } else if (wrongChecked.length > 0) {
+            tone([330, 262]);
+            var wrongNames = wrongChecked.map(function (x) { return advEsc(x.item); }).join(', ');
+            var extraMissing = missingRight.length > 0 ? ' Selain itu, masih ada <b>' + missingRight.length + '</b> faktor pemicu korosi yang belum dicentang.' : '';
+            advShowFb('warning', '<b>⚠️ Jawaban Belum Tepat.</b> Pilihan <b>' + wrongNames + '</b> bukan faktor yang mempercepat korosi di lapangan terbuka — suhu tinggi di siang hari membantu mengeringkan air sehingga menghambat korosi.' + extraMissing + ' Silakan perbaiki centang yang berwarna merah lalu klik <b>📩 Kirim Jawaban</b>!');
           } else {
             tone([330, 262]);
-            advShowFb('warning', '<b>⚠️ Belum Tepat.</b> Periksa ulang: apakah semua faktor yang dipilih benar-benar mempercepat korosi tiang di lapangan terbuka? Suhu tinggi di siang hari justru membantu mengeringkan air sehingga menghambat korosi.');
+            advShowFb('warning', '<b>📝 Jawaban Belum Lengkap</b> (' + rightChecked.length + '/' + area.factorCorrect.length + ' faktor benar). Semua pilihanmu yang berwarna hijau sudah tepat, namun masih ada <b>' + missingRight.length + '</b> faktor pemicu korosi lagi (seperti hujan asam, UV, kelembapan, garam mineral, atau benturan fisik) yang belum dicentang. Lengkapi lalu tekan <b>📩 Kirim Jawaban</b>!');
           }
         };
       };
@@ -7969,7 +8024,7 @@
             if (!advStepCompleted[step.id]) { advTotalScore += 10; advUpdateScore(); }
             advSaveAnswer(area.id, step.id, opt.text);
             tone([523, 659, 784]);
-            advShowFb('success', '<b>🔮 Prediksi Tepat!</b> Hujan lebih asam (pH rendah, [H⁺] tinggi) meningkatkan konduktivitas elektrolit dan mempercepat reaksi katodik: O₂ + 4H⁺ + 4e⁻ → 2H₂O, sehingga korosi pada tiang yang tidak terlindungi semakin masif.');
+            advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🔮 Prediksi Tepat!</b> Hujan lebih asam (pH rendah, [H⁺] tinggi) meningkatkan konduktivitas elektrolit dan mempercepat reaksi katodik: O₂ + 4H⁺ + 4e⁻ → 2H₂O, sehingga korosi pada tiang yang tidak terlindungi semakin masif.');
             advShowBtn('advCheckBtn', false);
             advUnlockNext(stepIdx, 'Pilih Pencegahan →');
           } else {
@@ -8068,7 +8123,7 @@
             if (!advStepCompleted[step.id]) { advTotalScore += 15; advUpdateScore(); }
             advSaveAnswer(area.id, step.id, Object.keys(selFacts).filter(function (k) { return selFacts[k]; }));
             tone([523, 659, 784]);
-            advShowFb('success', '<b>🧪 Analisis Sempurna!</b> Gesekan mekanis menghilangkan lapisan oksida pelindung, kelembapan konstan di roda rel menyediakan elektrolit, dan dua logam berbeda (misalnya besi-tembaga) memicu korosi galvanik. Suhu tinggi di siang hari justru mengeringkan air → menghambat korosi.');
+            advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>🧪 Analisis Sempurna!</b> Gesekan mekanis menghilangkan lapisan oksida pelindung, kelembapan konstan di roda rel menyediakan elektrolit, dan dua logam berbeda (misalnya besi-tembaga) memicu korosi galvanik. Suhu tinggi di siang hari justru mengeringkan air → menghambat korosi.');
             advShowBtn('advCheckBtn', false);
             advUnlockNext(stepIdx, 'Pilih Tindakan →');
           } else {
@@ -8157,7 +8212,7 @@
           if (rightCount === pillars.length) {
             alreadyDone = true;
             tone([523, 659, 784, 1046]);
-            advShowFb('success', '<b>♻️ Pemahaman Keberlanjutan Sempurna!</b> Pelumasan berkala adalah solusi 4 dimensi: sangat efektif untuk komponen bergerak, biaya murah, perlu diulang tiap 3-6 bulan, dan sangat ramah lingkungan dengan mencegah pembuangan komponen logam bekas. Mendukung SDG 12!');
+            advShowFb('success', '<b>✅ Jawaban Berhasil Dikirim!</b> <b>♻️ Pemahaman Keberlanjutan Sempurna!</b> Pelumasan berkala adalah solusi 4 dimensi: sangat efektif untuk komponen bergerak, biaya murah, perlu diulang tiap 3-6 bulan, dan sangat ramah lingkungan dengan mencegah pembuangan komponen logam bekas. Mendukung SDG 12!');
             advShowBtn('advCheckBtn', false);
             advUnlockNext(stepIdx, 'Lihat Hasil →');
           } else {
