@@ -4305,8 +4305,13 @@
       background: #fff8ee; color: #7c4a1a; transition: background 0.2s, color 0.2s;
     }
     .adv-step-pill.active { background: #f29400; color: #fff; border-color: #a85f00; }
-    .adv-step-pill.done { background: #22c55e; color: #fff; border-color: #15803d; }
+    .adv-step-pill.done { background: #22c55e; color: #fff; border-color: #15803d; cursor: pointer; }
+    .adv-step-pill.locked { opacity: 0.6; border-style: dashed; }
     .adv-step-arrow { color: #c9a06a; font-size: 0.75rem; }
+    #advNextStepBtn[disabled] {
+      opacity: 0.52; cursor: not-allowed; filter: grayscale(0.45);
+      box-shadow: 0 3px 0 #475569; transform: none;
+    }
 
     /* Full-width play layout */
     .adv-play-full {
@@ -4823,7 +4828,7 @@
           <div class="adv-nav-row">
             <span id="advScoreDisplay">⭐ Poin: 0</span>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn-yellow" id="advCheckBtn" style="display:none;">✓ Periksa Jawaban</button>
+              <button class="btn-yellow" id="advCheckBtn" style="display:none;">📩 Kirim Jawaban</button>
               <button class="btn-green" id="advNextStepBtn">Lanjut →</button>
               <button class="btn-yellow" id="advFinishAreaBtn" hidden>🏆 Selesai!</button>
             </div>
@@ -7138,6 +7143,9 @@
       /* ---- STATE VARIABLES ---- */
       var curAdvArea = null;
       var curAdvStep = 0;
+      var advMaxUnlockedStep = 1;
+      var advStepCompleted = {};
+      var advSubmittedAnswers = {};
       var advTotalScore = 0;
       var advTagged = {};
       var advMagOn = false;
@@ -7149,6 +7157,17 @@
       var advSustainAnswers = {};
       var advPairSelected = { left: null, right: null };
       var advPairMatched = {};
+
+      function advSaveAnswer(areaId, stepId, answerData) {
+        try {
+          var stored = JSON.parse(localStorage.getItem('advAnswers') || '{}');
+          if (!stored[areaId]) stored[areaId] = {};
+          stored[areaId][stepId] = { answer: answerData, at: Date.now() };
+          localStorage.setItem('advAnswers', JSON.stringify(stored));
+          if (!advSubmittedAnswers[areaId]) advSubmittedAnswers[areaId] = {};
+          advSubmittedAnswers[areaId][stepId] = stored[areaId][stepId];
+        } catch (e) {}
+      }
 
       /* ---- PROGRESS (unchanged API, keeping original) ---- */
       function getAdvProgress() {
@@ -7560,27 +7579,72 @@
         var bar = document.getElementById('advStepsBar');
         if (!bar || !area) return;
         bar.innerHTML = area.steps.map(function (s, i) {
-          var cls = i < curAdvStep ? 'done' : (i === curAdvStep ? 'active' : '');
+          var isDone = i < curAdvStep || !!advStepCompleted[s.id];
+          var isActive = i === curAdvStep;
+          var isLocked = i > advMaxUnlockedStep;
+          var cls = isActive ? 'active' : (isDone ? 'done' : (isLocked ? 'locked' : ''));
           return (i > 0 ? '<span class="adv-step-arrow">›</span>' : '') +
-            '<span class="adv-step-pill ' + cls + '">' + s.label + '</span>';
+            '<span class="adv-step-pill ' + cls + '" data-step-idx="' + i + '">' +
+            (isLocked ? '🔒 ' : '') + s.label + '</span>';
         }).join('');
+        bar.querySelectorAll('.adv-step-pill.done').forEach(function (pill) {
+          pill.onclick = function () {
+            var targetIdx = +pill.dataset.stepIdx;
+            if (targetIdx <= advMaxUnlockedStep) advRunStep(targetIdx);
+          };
+        });
+      }
+
+      function advLockNext(nextLabel) {
+        var nextBtn = document.getElementById('advNextStepBtn');
+        if (!nextBtn) return;
+        nextBtn.hidden = false;
+        nextBtn.disabled = true;
+        nextBtn.textContent = '🔒 ' + (nextLabel || 'Lanjutkan →');
+        nextBtn.title = 'Selesaikan aktivitas dan klik Kirim Jawaban terlebih dahulu';
+        nextBtn.onclick = function () {
+          tone([330, 262]);
+          advShowFb('warning', '<b>🔒 Tahap Berikutnya Terkunci!</b> Selesaikan aktivitas pada tahap ini dan tekan <b>📩 Kirim Jawaban</b> terlebih dahulu.');
+        };
+      }
+
+      function advUnlockNext(stepIdx, nextLabel) {
+        var area = ADV_AREAS[curAdvArea];
+        if (area && area.steps[stepIdx]) advStepCompleted[area.steps[stepIdx].id] = true;
+        advMaxUnlockedStep = Math.max(advMaxUnlockedStep, stepIdx + 1);
+        advRenderSteps();
+        var nextBtn = document.getElementById('advNextStepBtn');
+        if (!nextBtn) return;
+        nextBtn.hidden = false;
+        nextBtn.disabled = false;
+        nextBtn.textContent = nextLabel || 'Lanjutkan →';
+        nextBtn.title = '';
+        nextBtn.onclick = function () { advRunStep(stepIdx + 1); };
       }
 
       /* ---- RUN STEP ---- */
       function advRunStep(stepIdx) {
         var area = ADV_AREAS[curAdvArea];
         if (!area || !area.steps[stepIdx]) return;
+        if (stepIdx > advMaxUnlockedStep) {
+          tone([330, 262]);
+          advShowFb('warning', '<b>🔒 Tahap Terkunci!</b> Selesaikan dan kirim jawaban pada tahapan sebelumnya terlebih dahulu.');
+          return;
+        }
         curAdvStep = stepIdx;
         var step = area.steps[stepIdx];
         advSetText('advActivityTitle', step.title);
         advHideFb();
         advRenderSteps();
+        var checkBtn = document.getElementById('advCheckBtn');
+        if (checkBtn) { checkBtn.textContent = '📩 Kirim Jawaban'; checkBtn.onclick = null; }
         advShowBtn('advCheckBtn', false);
         advShowBtn('advNextStepBtn', true);
         advShowBtn('advFinishAreaBtn', false);
+        var nextBtn = document.getElementById('advNextStepBtn');
+        if (nextBtn) { nextBtn.disabled = false; nextBtn.title = ''; }
         advSetText('advNextStepBtn', 'Lanjut →');
-        // Reset onclick
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(stepIdx + 1); };
+        if (nextBtn) nextBtn.onclick = function () { advRunStep(stepIdx + 1); };
         // Dispatch
         var fn = 'advStep_' + curAdvArea + '_' + step.id;
         if (typeof window[fn] === 'function') window[fn](area, step, stepIdx);
@@ -7588,45 +7652,141 @@
         adv3dDraw();
       }
 
+      /* ---- SHARED STEP HELPERS ---- */
+      function advSetupHotspotStep(area, stepIdx, nextLabel, minCorrect, successMsg, failMsg, points) {
+        var stepId = area.steps[stepIdx].id;
+        if (advStepCompleted[stepId]) {
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, nextLabel);
+          advShowFb('success', '<b>✓ Tahap Selesai.</b> Kamu sudah mengirim jawaban untuk tahap ini.');
+          return;
+        }
+        advLockNext(nextLabel);
+        advShowBtn('advCheckBtn', true);
+        document.getElementById('advCheckBtn').onclick = function () {
+          var taggedCount = Object.keys(advTagged).length;
+          if (taggedCount < area.hotspots.length) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Belum Semua Bagian Ditandai</b> (' + taggedCount + '/' + area.hotspots.length + '). Klik semua lingkaran hotspot pada objek (🔴 Berkarat atau ✅ Baik), lalu tekan <b>📩 Kirim Jawaban</b>.');
+            return;
+          }
+          var ok = 0;
+          area.hotspots.forEach(function (hs) { if (advTagged[hs.id] === hs.type) ok++; });
+          if (ok >= minCorrect) {
+            if (!advStepCompleted[stepId]) {
+              advTotalScore += points;
+              advUpdateScore();
+            }
+            advSaveAnswer(area.id, stepId, Object.assign({}, advTagged));
+            tone([523, 659, 784, 1046]);
+            advShowFb('success', successMsg.replace('{ok}', ok).replace('{total}', area.hotspots.length));
+            advShowBtn('advCheckBtn', false);
+            advUnlockNext(stepIdx, nextLabel);
+          } else {
+            tone([330, 262]);
+            advShowFb('warning', failMsg.replace('{ok}', ok).replace('{total}', area.hotspots.length));
+          }
+        };
+      }
+
+      function advSetupDecisionStep(area, stepIdx, nextLabel, instructionText, tagPrefix) {
+        advRenderHotspots(false);
+        var stepId = area.steps[stepIdx].id;
+        var selectedIdx = -1;
+        advDecisionMade = !!advStepCompleted[stepId];
+        advSetText('advActivityInstruction', instructionText + ' Klik salah satu kartu, lalu tekan "Kirim Jawaban".');
+        advSetContent('advActivityContent', '<div class="adv-decision-visual-grid">' +
+          area.decisions.map(function (d, i) {
+            return '<div class="adv-dec-card" data-idx="' + i + '"><span class="adv-dec-visual">' + d.icon + '</span>' +
+              '<span class="adv-dec-name">' + advEsc(d.name) + '</span>' +
+              '<div style="margin-top:5px;">' + d.tags.map(function (t) {
+                var c = t.includes(tagPrefix) ? 'eff' : (t.includes('Biaya') ? 'cost' : 'env');
+                return '<span class="adv-dec-tag ' + c + '">' + advEsc(t) + '</span>';
+              }).join(' ') + '</div></div>';
+          }).join('') + '</div>');
+
+        if (advStepCompleted[stepId]) {
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, nextLabel);
+          document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) {
+            if (area.decisions[ci].ok) c.classList.add('correct');
+          });
+          advShowFb('success', '<b>✓ Keputusan Tersimpan.</b> Kamu dapat melanjutkan ke tahap berikutnya.');
+          return;
+        }
+
+        advLockNext(nextLabel);
+        advShowBtn('advCheckBtn', true);
+        document.querySelectorAll('.adv-dec-card').forEach(function (card) {
+          card.onclick = function () {
+            if (advDecisionMade) return;
+            selectedIdx = +card.dataset.idx;
+            document.querySelectorAll('.adv-dec-card').forEach(function (c) { c.classList.remove('selected'); });
+            card.classList.add('selected');
+            tone([440, 523]);
+          };
+        });
+        document.getElementById('advCheckBtn').onclick = function () {
+          if (advDecisionMade) return;
+          if (selectedIdx < 0) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Pilih Tindakan Terlebih Dahulu!</b> Klik salah satu kartu tindakan sebelum menekan <b>📩 Kirim Jawaban</b>.');
+            return;
+          }
+          advDecisionMade = true;
+          var dec = area.decisions[selectedIdx];
+          var cards = document.querySelectorAll('.adv-dec-card');
+          cards.forEach(function (c) { c.classList.remove('selected'); });
+          cards[selectedIdx].classList.add(dec.ok ? 'correct' : 'wrong');
+          if (dec.ok) {
+            advTotalScore += 25; advUpdateScore(); tone([523, 659, 784, 1046]);
+            advShowFb('success', '<b>✅ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
+          } else {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
+            setTimeout(function () {
+              document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) { if (area.decisions[ci].ok) c.classList.add('correct'); });
+            }, 900);
+          }
+          advSaveAnswer(area.id, stepId, { id: dec.id, name: dec.name, ok: dec.ok });
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, nextLabel);
+        };
+      }
+
       /* ===========================================
          STEP HANDLERS – GARDEN
          =========================================== */
-      window.advStep_garden_observe = function (area) {
+      window.advStep_garden_observe = function (area, step, stepIdx) {
         advRenderHotspots(false);
         advSetContent('advActivityContent', '');
         advSetText('advActivityInstruction', 'Seret objek untuk memutar pagar dari berbagai sudut. Aktifkan Kaca Pembesar dan gerakkan ke seluruh permukaan untuk memeriksa detail logam. Perhatikan warna, tekstur, dan kondisi tiap bagian pagar!');
-        advSetText('advNextStepBtn', 'Siap Temukan Korosi →');
-        document.getElementById('advNextStepBtn').onclick = function () { advTagged = {}; advRunStep(1); };
+        advUnlockNext(stepIdx, 'Siap Temukan Korosi →');
       };
 
-      window.advStep_garden_find = function (area) {
+      window.advStep_garden_find = function (area, step, stepIdx) {
         advRenderHotspots(true);
-        advSetText('advActivityInstruction', 'Klik bagian pagar yang menurutmu mengalami KOROSI (tandai 🔴) dan yang MASIH BAIK (tandai ✅). Tekan lagi untuk mengganti tag. Gunakan Kaca Pembesar untuk membantu!');
-        advSetContent('advActivityContent', '<p style="font-size:0.8rem;color:#5a2e04;margin:0;">Klik hotspot di objek untuk memberi tag. Tekan "Periksa Jawaban" setelah selesai.</p>');
-        advShowBtn('advCheckBtn', true);
-        document.getElementById('advCheckBtn').onclick = function () {
-          var ok = 0;
-          area.hotspots.forEach(function (hs) { if (advTagged[hs.id] === hs.type) ok++; });
-          if (ok === area.hotspots.length) {
-            advTotalScore += 20; advUpdateScore(); tone([523, 659, 784, 1046]);
-            advShowFb('success', '<b>🎉 Luar Biasa!</b> Semua bagian diidentifikasi tepat! Sambungan jeruji dan batang bawah paling mudah korosi karena kontak langsung dengan air dan tanah basah — keduanya berfungsi sebagai elektrolit yang mempercepat reaksi redoks.');
-            advShowBtn('advCheckBtn', false);
-            advSetText('advNextStepBtn', 'Identifikasi Proses →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(2); };
-          } else {
-            tone([330, 262]);
-            advShowFb('warning', '<b>⚠️ Belum Semua Tepat</b> (' + ok + '/' + area.hotspots.length + '). Gunakan Kaca Pembesar lebih teliti! Perhatikan warna kemerahan-cokelat dan tekstur kasar yang menandai korosi.');
-          }
-        };
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(2); };
+        advSetText('advActivityInstruction', 'Klik setiap lingkaran hotspot pada pagar untuk menandai bagian yang KOROSI (🔴) dan yang MASIH BAIK (✅), lalu tekan "Kirim Jawaban". Gunakan Kaca Pembesar untuk membantu!');
+        advSetContent('advActivityContent', '<p style="font-size:0.8rem;color:#5a2e04;margin:0;">Klik hotspot di objek untuk memberi tag. Tekan <b>📩 Kirim Jawaban</b> setelah selesai menandai seluruh titik.</p>');
+        advSetupHotspotStep(
+          area, stepIdx, 'Identifikasi Proses →', area.hotspots.length,
+          '<b>🎉 Luar Biasa!</b> Semua bagian ({ok}/{total}) diidentifikasi tepat! Sambungan jeruji dan batang bawah paling mudah korosi karena kontak langsung dengan air dan tanah basah — keduanya berfungsi sebagai elektrolit yang mempercepat reaksi redoks.',
+          '<b>⚠️ Belum Semua Tepat</b> ({ok}/{total}). Gunakan Kaca Pembesar lebih teliti! Perhatikan warna kemerahan-cokelat dan tekstur kasar yang menandai korosi.',
+          20
+        );
       };
 
-      window.advStep_garden_identify = function (area) {
+      window.advStep_garden_identify = function (area, step, stepIdx) {
         advRenderHotspots(false);
         var pairs = area.matchPairs;
-        advPairSelected = { left: null, right: null };
-        advPairMatched = {};
-        advSetText('advActivityInstruction', 'Pasangkan setiap konsep di kiri dengan penjelasannya di kanan! Klik satu item di kiri, lalu klik pasangannya di kanan.');
+        var alreadyDone = !!advStepCompleted[step.id];
+        if (!alreadyDone) {
+          advPairSelected = { left: null, right: null };
+          advPairMatched = {};
+        } else {
+          pairs.forEach(function (p) { advPairMatched[p.key] = true; });
+        }
+        advSetText('advActivityInstruction', 'Pasangkan setiap konsep di kiri dengan penjelasannya di kanan! Klik satu item di kiri, lalu klik pasangannya di kanan. Setelah semua cocok, klik "Kirim Jawaban".');
         function renderPairs() {
           var lHtml = pairs.map(function (p, i) {
             var cls = advPairMatched[p.key] ? 'matched' : (advPairSelected.left === i ? 'selected' : '');
@@ -7650,10 +7810,7 @@
                 advPairSelected = { left: null, right: null };
                 renderPairs();
                 if (Object.keys(advPairMatched).length === pairs.length) {
-                  advTotalScore += 10; advUpdateScore();
-                  advShowFb('success', '<b>🧪 Sempurna!</b> Semua pasangan cocok! Korosi = reaksi elektrokimia: anoda (besi) → Fe → Fe²⁺ + 2e⁻. Katoda (oksigen) → O₂ + 4e⁻ + 2H₂O → 4OH⁻. Hasilnya: Fe₂O₃·nH₂O (karat merah).');
-                  advSetText('advNextStepBtn', 'Pilih Tindakan →');
-                  document.getElementById('advNextStepBtn').onclick = function () { advRunStep(3); };
+                  advShowFb('info', '<b>✅ Semua pasangan cocok!</b> Klik tombol <b>📩 Kirim Jawaban</b> di bawah untuk menyimpan jawabanmu dan melanjutkan.');
                 }
               } else renderPairs();
             };
@@ -7661,39 +7818,38 @@
         }
         advSetContent('advActivityContent', '<div class="adv-id-pairs"><div class="adv-id-left" id="advPairsLeft"></div><div class="adv-id-right" id="advPairsRight"></div></div>');
         renderPairs();
-        advShowBtn('advCheckBtn', false);
-        advShowBtn('advNextStepBtn', false);
+        if (alreadyDone) {
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, 'Pilih Tindakan →');
+          advShowFb('success', '<b>🧪 Sempurna!</b> Jawaban identifikasi proses korosi sudah tersimpan.');
+          return;
+        }
+        advLockNext('Pilih Tindakan →');
+        advShowBtn('advCheckBtn', true);
+        document.getElementById('advCheckBtn').onclick = function () {
+          var matchedCount = Object.keys(advPairMatched).length;
+          if (matchedCount < pairs.length) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Pasangan Belum Lengkap</b> (' + matchedCount + '/' + pairs.length + '). Pasangkan semua konsep di kiri dan kanan terlebih dahulu sebelum menekan <b>📩 Kirim Jawaban</b>!');
+            return;
+          }
+          if (!advStepCompleted[step.id]) {
+            advTotalScore += 10; advUpdateScore();
+          }
+          advSaveAnswer(area.id, step.id, pairs.map(function (p) { return p.key; }));
+          tone([523, 659, 784, 1046]);
+          advShowFb('success', '<b>🧪 Sempurna!</b> Semua pasangan cocok dan tersimpan! Korosi = reaksi elektrokimia: anoda (besi) → Fe → Fe²⁺ + 2e⁻. Katoda (oksigen) → O₂ + 4e⁻ + 2H₂O → 4OH⁻. Hasilnya: Fe₂O₃·nH₂O (karat merah).');
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, 'Pilih Tindakan →');
+        };
       };
 
-      window.advStep_garden_decide = function (area) {
-        advRenderHotspots(false);
-        advDecisionMade = false;
-        advSetText('advActivityInstruction', 'Pilih tindakan penanganan yang PALING TEPAT untuk pagar taman sekolah! Pertimbangkan efektivitas, biaya, dan dampak lingkungan.');
-        advSetContent('advActivityContent', '<div class="adv-decision-visual-grid">' +
-          area.decisions.map(function (d, i) {
-            return '<div class="adv-dec-card" data-idx="' + i + '"><span class="adv-dec-visual">' + d.icon + '</span>' +
-              '<span class="adv-dec-name">' + advEsc(d.name) + '</span>' +
-              '<div style="margin-top:5px;">' + d.tags.map(function (t) {
-                var c = t.includes('Efek') ? 'eff' : (t.includes('Biaya') ? 'cost' : 'env');
-                return '<span class="adv-dec-tag ' + c + '">' + advEsc(t) + '</span>';
-              }).join(' ') + '</div></div>';
-          }).join('') + '</div>');
-        advShowBtn('advCheckBtn', false); advShowBtn('advNextStepBtn', false);
-        document.querySelectorAll('.adv-dec-card').forEach(function (card) {
-          card.onclick = function () {
-            if (advDecisionMade) return; advDecisionMade = true;
-            var idx = +card.dataset.idx, dec = area.decisions[idx];
-            document.querySelectorAll('.adv-dec-card').forEach(function (c) { c.classList.remove('selected'); });
-            card.classList.add(dec.ok ? 'correct' : 'wrong');
-            if (dec.ok) { advTotalScore += 25; advUpdateScore(); tone([523, 659, 784, 1046]); advShowFb('success', '<b>✅ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why)); }
-            else {
-              tone([330, 262]); advShowFb('warning', '<b>⚠️ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
-              setTimeout(function () { document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) { if (area.decisions[ci].ok) c.classList.add('correct'); }); }, 1200);
-            }
-            advShowBtn('advNextStepBtn', true); advSetText('advNextStepBtn', 'Lihat Hasil →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(4); };
-          };
-        });
+      window.advStep_garden_decide = function (area, step, stepIdx) {
+        advSetupDecisionStep(
+          area, stepIdx, 'Lihat Hasil →',
+          'Pilih tindakan penanganan yang PALING TEPAT untuk pagar taman sekolah! Pertimbangkan efektivitas, biaya, dan dampak lingkungan.',
+          'Efek'
+        );
       };
 
       window.advStep_garden_result = function (area) { advShowResult(area); };
@@ -7701,17 +7857,16 @@
       /* ===========================================
          STEP HANDLERS – FIELD
          =========================================== */
-      window.advStep_field_observe = function (area) {
+      window.advStep_field_observe = function (area, step, stepIdx) {
         advRenderHotspots(false);
         advSetContent('advActivityContent', '');
         advSetText('advActivityInstruction', 'Putar objek untuk mengamati peralatan lapangan dari berbagai sudut. Aktifkan Kaca Pembesar dan periksa kondisi tiang gawang, bangku besi, dan tiang galvanis. Catat perbedaan kondisi tiap objek!');
-        advSetText('advNextStepBtn', 'Bandingkan Kondisi →');
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(1); };
+        advUnlockNext(stepIdx, 'Bandingkan Kondisi →');
       };
 
-      window.advStep_field_compare = function (area) {
+      window.advStep_field_compare = function (area, step, stepIdx) {
         advRenderHotspots(true);
-        advSetText('advActivityInstruction', 'Gunakan Kaca Pembesar untuk memeriksa masing-masing objek. Perhatikan perbedaan kondisi dan faktor korosi pada tiap peralatan lapangan!');
+        advSetText('advActivityInstruction', 'Bandingkan kondisi tiap peralatan di bawah, lalu klik lingkaran hotspot pada objek 3D di atas untuk menandai kondisi BERKARAT (🔴) atau TERLINDUNGI (✅). Tekan "Kirim Jawaban" setelah selesai!');
         advSetContent('advActivityContent', '<div style="display:flex;flex-direction:column;gap:8px;">' +
           area.compareObjects.map(function (o) {
             var bars = '';
@@ -7723,14 +7878,17 @@
               '<div style="margin-top:3px;">' + bars + '<span style="font-size:0.72rem;color:#ef4444;margin-left:4px;">Tingkat korosi</span></div>' +
               '<div style="font-size:0.72rem;color:#5a2e04;margin-top:2px;">Faktor: ' + advEsc(o.faktor) + '</div></div></div>';
           }).join('') + '</div>');
-        advShowBtn('advCheckBtn', false);
-        advSetText('advNextStepBtn', 'Identifikasi Faktor →');
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(2); };
+        advSetupHotspotStep(
+          area, stepIdx, 'Identifikasi Faktor →', area.hotspots.length,
+          '<b>⚖️ Perbandingan Tepat!</b> ({ok}/{total}) Tiang gawang dan bangku besi mengalami korosi (🔴) karena terpapar air hujan & kelembapan tanpa anoda korban, sedangkan tiang galvanis tetap aman (✅) berkat lapisan seng pelindung.',
+          '<b>⚠️ Perbandingan Belum Tepat</b> ({ok}/{total}). Periksa kembali kartu perbandingan di bawah dan tandai tiap objek 3D: mana yang berkarat (🔴) dan mana yang terlindungi galvanis (✅).',
+          15
+        );
       };
 
-      window.advStep_field_factors = function (area) {
+      window.advStep_field_factors = function (area, step, stepIdx) {
         advRenderHotspots(false);
-        advSetText('advActivityInstruction', 'Pilih semua faktor yang MEMPERCEPAT korosi tiang gawang di lapangan terbuka. Hati-hati, ada yang bukan faktor utama!');
+        advSetText('advActivityInstruction', 'Pilih semua faktor yang MEMPERCEPAT korosi tiang gawang di lapangan terbuka, lalu tekan "Kirim Jawaban". Hati-hati, ada yang bukan faktor utama!');
         advSetContent('advActivityContent',
           '<p style="font-size:0.8rem;color:#5a2e04;margin:0 0 8px;">Centang faktor-faktor yang mempercepat korosi tiang gawang:</p>' +
           '<div class="adv-drag-area">' +
@@ -7738,79 +7896,95 @@
             return '<label style="display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border:2px solid #d0c2ad;border-radius:999px;background:#fff;cursor:pointer;font-size:0.8rem;font-weight:800;">' +
               '<input type="checkbox" value="' + advEsc(item) + '" style="accent-color:#f59e0b;width:14px;height:14px;"> ' + advEsc(item) + '</label>';
           }).join('') + '</div>');
+        if (advStepCompleted[step.id]) {
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, 'Prediksi Dampak →');
+          advShowFb('success', '<b>✓ Jawaban Faktor Tersimpan.</b> Kamu dapat melanjutkan ke tahap prediksi.');
+          return;
+        }
+        advLockNext('Prediksi Dampak →');
         advShowBtn('advCheckBtn', true);
         document.getElementById('advCheckBtn').onclick = function () {
           var checked = Array.from(document.querySelectorAll('.adv-drag-area input:checked')).map(function (cb) { return cb.value; });
+          if (checked.length === 0) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Belum Ada Faktor Dipilih!</b> Centang faktor-faktor yang mempercepat korosi lalu tekan <b>📩 Kirim Jawaban</b>.');
+            return;
+          }
           var cSet = new Set(area.factorCorrect), sSet = new Set(checked);
           var allOk = area.factorCorrect.every(function (c) { return sSet.has(c); });
           var noWrong = checked.every(function (c) { return cSet.has(c); });
           if (allOk && noWrong) {
-            advTotalScore += 15; advUpdateScore(); tone([523, 659, 784]);
+            if (!advStepCompleted[step.id]) { advTotalScore += 15; advUpdateScore(); }
+            advSaveAnswer(area.id, step.id, checked);
+            tone([523, 659, 784]);
             advShowFb('success', '<b>🌦️ Tepat!</b> Air hujan/asam (elektrolit), sinar UV (merusak lapisan), kelembapan (menjaga elektrolit aktif), garam mineral (meningkatkan konduktivitas), dan benturan fisik (menghilangkan oksida pelindung) semuanya mempercepat korosi tiang gawang. Suhu tinggi di siang hari justru mengeringkan air sehingga menghambat korosi.');
             advShowBtn('advCheckBtn', false);
-            advSetText('advNextStepBtn', 'Prediksi Dampak →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(3); };
+            advUnlockNext(stepIdx, 'Prediksi Dampak →');
           } else {
             tone([330, 262]);
             advShowFb('warning', '<b>⚠️ Belum Tepat.</b> Periksa ulang: apakah semua faktor yang dipilih benar-benar mempercepat korosi tiang di lapangan terbuka? Suhu tinggi di siang hari justru membantu mengeringkan air sehingga menghambat korosi.');
           }
         };
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(3); };
       };
 
-      window.advStep_field_predict = function (area) {
-        advSetText('advActivityInstruction', 'Berdasarkan pemahamanmu tentang faktor korosi, pilih SATU pernyataan yang paling BENAR:');
+      window.advStep_field_predict = function (area, step, stepIdx) {
+        advRenderHotspots(false);
+        var selectedIdx = -1;
+        advSetText('advActivityInstruction', 'Berdasarkan pemahamanmu tentang faktor korosi, pilih SATU pernyataan yang paling BENAR, lalu tekan "Kirim Jawaban":');
         advSetContent('advActivityContent', area.predictOptions.map(function (o, i) {
           return '<div class="adv-id-item" data-idx="' + i + '" style="text-align:left;padding:10px 14px;margin-bottom:7px;cursor:pointer;border-radius:12px;">' + advEsc(o.text) + '</div>';
         }).join(''));
-        advShowBtn('advCheckBtn', false); advShowBtn('advNextStepBtn', false);
+        if (advStepCompleted[step.id]) {
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, 'Pilih Pencegahan →');
+          document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (el) {
+            if (area.predictOptions[+el.dataset.idx].correct) el.classList.add('matched');
+          });
+          advShowFb('success', '<b>✓ Prediksi Tersimpan.</b> Kamu dapat melanjutkan ke pemilihan metode pencegahan.');
+          return;
+        }
+        advLockNext('Pilih Pencegahan →');
+        advShowBtn('advCheckBtn', true);
         document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (el) {
           el.onclick = function () {
-            var idx = +el.dataset.idx, opt = area.predictOptions[idx];
+            selectedIdx = +el.dataset.idx;
             document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (e) { e.classList.remove('selected', 'matched', 'error'); });
-            el.classList.add(opt.correct ? 'matched' : 'error');
-            if (opt.correct) {
-              advTotalScore += 10; advUpdateScore(); tone([523, 659, 784]);
-              advShowFb('success', '<b>🔮 Prediksi Tepat!</b> Hujan lebih asam (pH rendah, [H⁺] tinggi) meningkatkan konduktivitas elektrolit dan mempercepat reaksi katodik: O₂ + 4H⁺ + 4e⁻ → 2H₂O, sehingga korosi pada tiang yang tidak terlindungi semakin masif.');
-            } else {
-              tone([330, 262]);
-              advShowFb('warning', '<b>⚠️ Kurang Tepat.</b> Cat biasa adalah pelindung PASIF tanpa anoda korban — begitu retak, besi langsung korosi lagi. Lapisan Zn memang habis bertahap (anoda korban aktif) tetapi melindungi secara elektrokimia meski permukaannya tergores.');
-            }
-            advShowBtn('advNextStepBtn', true); advSetText('advNextStepBtn', 'Pilih Pencegahan →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(4); };
+            el.classList.add('selected');
+            tone([440, 523]);
           };
         });
+        document.getElementById('advCheckBtn').onclick = function () {
+          if (selectedIdx < 0) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Pilih Pernyataan Terlebih Dahulu!</b> Klik salah satu pernyataan sebelum menekan <b>📩 Kirim Jawaban</b>.');
+            return;
+          }
+          var items = document.querySelectorAll('.adv-id-item[data-idx]');
+          var el = items[selectedIdx];
+          var opt = area.predictOptions[selectedIdx];
+          items.forEach(function (e) { e.classList.remove('selected', 'matched', 'error'); });
+          el.classList.add(opt.correct ? 'matched' : 'error');
+          if (opt.correct) {
+            if (!advStepCompleted[step.id]) { advTotalScore += 10; advUpdateScore(); }
+            advSaveAnswer(area.id, step.id, opt.text);
+            tone([523, 659, 784]);
+            advShowFb('success', '<b>🔮 Prediksi Tepat!</b> Hujan lebih asam (pH rendah, [H⁺] tinggi) meningkatkan konduktivitas elektrolit dan mempercepat reaksi katodik: O₂ + 4H⁺ + 4e⁻ → 2H₂O, sehingga korosi pada tiang yang tidak terlindungi semakin masif.');
+            advShowBtn('advCheckBtn', false);
+            advUnlockNext(stepIdx, 'Pilih Pencegahan →');
+          } else {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Kurang Tepat.</b> Cat biasa adalah pelindung PASIF tanpa anoda korban — begitu retak, besi langsung korosi lagi. Lapisan Zn memang habis bertahap (anoda korban aktif) tetapi melindungi secara elektrokimia meski permukaannya tergores. Pilih pernyataan yang tepat lalu klik <b>📩 Kirim Jawaban</b> lagi!');
+          }
+        };
       };
 
-      window.advStep_field_decide = function (area) {
-        advDecisionMade = false;
-        advRenderHotspots(false);
-        advSetText('advActivityInstruction', 'Pilih metode pencegahan TERBAIK untuk tiang gawang di lapangan terbuka yang sering terbentur bola dan kena hujan langsung!');
-        advSetContent('advActivityContent', '<div class="adv-decision-visual-grid">' +
-          area.decisions.map(function (d, i) {
-            return '<div class="adv-dec-card" data-idx="' + i + '"><span class="adv-dec-visual">' + d.icon + '</span>' +
-              '<span class="adv-dec-name">' + advEsc(d.name) + '</span>' +
-              '<div style="margin-top:5px;">' + d.tags.map(function (t) {
-                var c = t.includes('Ketah') ? 'eff' : (t.includes('Biaya') ? 'cost' : 'env');
-                return '<span class="adv-dec-tag ' + c + '">' + advEsc(t) + '</span>';
-              }).join(' ') + '</div></div>';
-          }).join('') + '</div>');
-        advShowBtn('advCheckBtn', false); advShowBtn('advNextStepBtn', false);
-        document.querySelectorAll('.adv-dec-card').forEach(function (card) {
-          card.onclick = function () {
-            if (advDecisionMade) return; advDecisionMade = true;
-            var idx = +card.dataset.idx, dec = area.decisions[idx];
-            document.querySelectorAll('.adv-dec-card').forEach(function (c) { c.classList.remove('selected'); });
-            card.classList.add(dec.ok ? 'correct' : 'wrong');
-            if (dec.ok) { advTotalScore += 25; advUpdateScore(); tone([523, 659, 784, 1046]); advShowFb('success', '<b>✅ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why)); }
-            else {
-              tone([330, 262]); advShowFb('warning', '<b>⚠️ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
-              setTimeout(function () { document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) { if (area.decisions[ci].ok) c.classList.add('correct'); }); }, 1200);
-            }
-            advShowBtn('advNextStepBtn', true); advSetText('advNextStepBtn', 'Lihat Hasil →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(5); };
-          };
-        });
+      window.advStep_field_decide = function (area, step, stepIdx) {
+        advSetupDecisionStep(
+          area, stepIdx, 'Lihat Hasil →',
+          'Pilih metode pencegahan TERBAIK untuk tiang gawang di lapangan terbuka yang sering terbentur bola dan kena hujan langsung!',
+          'Ketah'
+        );
       };
 
       window.advStep_field_result = function (area) { advShowResult(area); };
@@ -7818,142 +7992,179 @@
       /* ===========================================
          STEP HANDLERS – GATE
          =========================================== */
-      window.advStep_gate_observe = function (area) {
+      window.advStep_gate_observe = function (area, step, stepIdx) {
         advRenderHotspots(false);
         advSetContent('advActivityContent', '');
         advSetText('advActivityInstruction', 'Putar dan amati gerbang geser sekolah dari berbagai sudut. Aktifkan Kaca Pembesar untuk memeriksa kondisi engsel, roda rel, sambungan las, dan panel besi secara mendetail. Mana bagian yang paling bermasalah?');
-        advSetText('advNextStepBtn', 'Temukan Masalah →');
-        document.getElementById('advNextStepBtn').onclick = function () { advTagged = {}; advRunStep(1); };
+        advUnlockNext(stepIdx, 'Temukan Masalah →');
       };
 
-      window.advStep_gate_find = function (area) {
+      window.advStep_gate_find = function (area, step, stepIdx) {
         advRenderHotspots(true);
-        advSetText('advActivityInstruction', 'Klik bagian gerbang yang menurutmu mengalami korosi (🔴) dan yang masih baik (✅). Gunakan Kaca Pembesar untuk memeriksa lebih dekat!');
-        advSetContent('advActivityContent', '<p style="font-size:0.8rem;color:#5a2e04;margin:0 0 8px;">Klik hotspot untuk memberi tanda: 🔴 Berkarat / ✅ Masih Baik</p>');
-        advShowBtn('advCheckBtn', true);
-        document.getElementById('advCheckBtn').onclick = function () {
-          var ok = 0;
-          area.hotspots.forEach(function (hs) { if (advTagged[hs.id] === hs.type) ok++; });
-          if (ok >= area.hotspots.length - 1) {
-            advTotalScore += 20; advUpdateScore(); tone([523, 659, 784]);
-            advShowFb('success', '<b>🎯 Hebat!</b> ' + ok + '/' + area.hotspots.length + ' bagian diidentifikasi dengan benar! Engsel, roda rel, dan sambungan las adalah tiga titik paling rentan karena gesekan mekanis + paparan air tanah + tegangan sisa pengelasan.');
-            advShowBtn('advCheckBtn', false);
-            advSetText('advNextStepBtn', 'Analisis Penyebab →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(2); };
-          } else {
-            tone([330, 262]);
-            advShowFb('warning', '<b>⚠️ Masih Ada yang Keliru</b> (' + ok + '/' + area.hotspots.length + '). Periksa lebih teliti bagian yang sering bergerak dan yang langsung bersentuhan dengan tanah!');
-          }
-        };
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(2); };
+        advSetText('advActivityInstruction', 'Klik bagian gerbang yang menurutmu mengalami korosi (🔴) dan yang masih baik (✅), lalu tekan "Kirim Jawaban". Gunakan Kaca Pembesar untuk memeriksa lebih dekat!');
+        advSetContent('advActivityContent', '<p style="font-size:0.8rem;color:#5a2e04;margin:0 0 8px;">Klik hotspot untuk memberi tanda: 🔴 Berkarat / ✅ Masih Baik, lalu tekan <b>📩 Kirim Jawaban</b>.</p>');
+        advSetupHotspotStep(
+          area, stepIdx, 'Analisis Penyebab →', area.hotspots.length - 1,
+          '<b>🎯 Hebat!</b> {ok}/{total} bagian diidentifikasi dengan benar! Engsel, roda rel, dan sambungan las adalah tiga titik paling rentan karena gesekan mekanis + paparan air tanah + tegangan sisa pengelasan.',
+          '<b>⚠️ Masih Ada yang Keliru</b> ({ok}/{total}). Periksa lebih teliti bagian yang sering bergerak dan yang langsung bersentuhan dengan tanah!',
+          20
+        );
       };
 
-      window.advStep_gate_identify = function (area) {
+      window.advStep_gate_identify = function (area, step, stepIdx) {
         advRenderHotspots(false);
         var facts = area.analysisFacts;
         var selFacts = {};
-        advSetText('advActivityInstruction', 'Dari pernyataan-pernyataan berikut, pilih yang BENAR-BENAR menyebabkan atau mempercepat korosi pada gerbang sekolah (bisa lebih dari satu):');
-        function renderFacts() {
+        var submitted = !!advStepCompleted[step.id];
+        if (submitted) facts.forEach(function (f, i) { if (f.isCorrect) selFacts[i] = true; });
+        advSetText('advActivityInstruction', 'Dari pernyataan-pernyataan berikut, pilih yang BENAR-BENAR menyebabkan atau mempercepat korosi pada gerbang sekolah (bisa lebih dari satu), lalu tekan "Kirim Jawaban":');
+        function renderFacts(showResultState) {
           var html = facts.map(function (f, i) {
-            var cls = selFacts[i] ? (f.isCorrect ? 'matched' : 'error') : '';
-            return '<div class="adv-id-item ' + cls + '" data-idx="' + i + '" style="text-align:left;padding:9px 12px;cursor:pointer;margin-bottom:6px;">' + f.icon + ' ' + advEsc(f.text) + '</div>';
+            var cls = '';
+            if (selFacts[i]) {
+              cls = showResultState ? (f.isCorrect ? 'matched' : 'error') : 'selected';
+            }
+            return '<div class="adv-id-item ' + cls + '" data-idx="' + i + '" style="text-align:left;padding:9px 12px;cursor:' + (submitted ? 'default' : 'pointer') + ';margin-bottom:6px;">' + f.icon + ' ' + advEsc(f.text) + '</div>';
           }).join('');
           document.getElementById('advFactsList').innerHTML = html;
-          document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (el) {
-            el.onclick = function () { var idx = +el.dataset.idx; selFacts[idx] = !selFacts[idx]; renderFacts(); };
-          });
+          if (!submitted) {
+            document.querySelectorAll('.adv-id-item[data-idx]').forEach(function (el) {
+              el.onclick = function () {
+                var idx = +el.dataset.idx;
+                selFacts[idx] = !selFacts[idx];
+                tone([440, 523]);
+                renderFacts(false);
+              };
+            });
+          }
         }
         advSetContent('advActivityContent', '<div id="advFactsList"></div>');
-        renderFacts();
+        renderFacts(submitted);
+        if (submitted) {
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, 'Pilih Tindakan →');
+          advShowFb('success', '<b>✓ Analisis Tersimpan.</b> Kamu dapat melanjutkan ke pemilihan tindakan.');
+          return;
+        }
+        advLockNext('Pilih Tindakan →');
         advShowBtn('advCheckBtn', true);
         document.getElementById('advCheckBtn').onclick = function () {
-          var cOk = 0, wrong = 0;
-          facts.forEach(function (f, i) { if (f.isCorrect && selFacts[i]) cOk++; if (!f.isCorrect && selFacts[i]) wrong++; });
+          var cOk = 0, wrong = 0, selCount = 0;
+          facts.forEach(function (f, i) {
+            if (selFacts[i]) {
+              selCount++;
+              if (f.isCorrect) cOk++; else wrong++;
+            }
+          });
+          if (selCount === 0) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Pilih Penyebab Terlebih Dahulu!</b> Klik pernyataan penyebab korosi lalu tekan <b>📩 Kirim Jawaban</b>.');
+            return;
+          }
           var maxC = facts.filter(function (f) { return f.isCorrect; }).length;
+          renderFacts(true);
           if (cOk === maxC && wrong === 0) {
-            advTotalScore += 15; advUpdateScore(); tone([523, 659, 784]);
+            submitted = true;
+            if (!advStepCompleted[step.id]) { advTotalScore += 15; advUpdateScore(); }
+            advSaveAnswer(area.id, step.id, Object.keys(selFacts).filter(function (k) { return selFacts[k]; }));
+            tone([523, 659, 784]);
             advShowFb('success', '<b>🧪 Analisis Sempurna!</b> Gesekan mekanis menghilangkan lapisan oksida pelindung, kelembapan konstan di roda rel menyediakan elektrolit, dan dua logam berbeda (misalnya besi-tembaga) memicu korosi galvanik. Suhu tinggi di siang hari justru mengeringkan air → menghambat korosi.');
             advShowBtn('advCheckBtn', false);
-            advSetText('advNextStepBtn', 'Pilih Tindakan →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(3); };
+            advUnlockNext(stepIdx, 'Pilih Tindakan →');
           } else {
             tone([330, 262]);
-            advShowFb('warning', '<b>⚠️ Periksa Ulang.</b> Apakah semua penyebab sudah dipilih? Apakah ada yang bukan penyebab namun dipilih? Suhu tinggi membantu mengeringkan permukaan, bukan mempercepat korosi secara langsung.');
+            advShowFb('warning', '<b>⚠️ Periksa Ulang.</b> Apakah semua penyebab sudah dipilih (' + cOk + '/' + maxC + ' benar, ' + wrong + ' keliru)? Suhu tinggi membantu mengeringkan permukaan, bukan mempercepat korosi. Perbaiki pilihan lalu klik <b>📩 Kirim Jawaban</b>!');
           }
         };
-        document.getElementById('advNextStepBtn').onclick = function () { advRunStep(3); };
       };
 
-      window.advStep_gate_decide = function (area) {
-        advDecisionMade = false;
-        advRenderHotspots(false);
-        advSetText('advActivityInstruction', 'Pilih tindakan PALING TEPAT untuk mengatasi korosi pada engsel dan roda rel gerbang yang bergerak setiap hari!');
-        advSetContent('advActivityContent', '<div class="adv-decision-visual-grid">' +
-          area.decisions.map(function (d, i) {
-            return '<div class="adv-dec-card" data-idx="' + i + '"><span class="adv-dec-visual">' + d.icon + '</span>' +
-              '<span class="adv-dec-name">' + advEsc(d.name) + '</span>' +
-              '<div style="margin-top:5px;">' + d.tags.map(function (t) {
-                var c = t.includes('Efek') ? 'eff' : (t.includes('Biaya') ? 'cost' : 'env');
-                return '<span class="adv-dec-tag ' + c + '">' + advEsc(t) + '</span>';
-              }).join(' ') + '</div></div>';
-          }).join('') + '</div>');
-        advShowBtn('advCheckBtn', false); advShowBtn('advNextStepBtn', false);
-        document.querySelectorAll('.adv-dec-card').forEach(function (card) {
-          card.onclick = function () {
-            if (advDecisionMade) return; advDecisionMade = true;
-            var idx = +card.dataset.idx, dec = area.decisions[idx];
-            document.querySelectorAll('.adv-dec-card').forEach(function (c) { c.classList.remove('selected'); });
-            card.classList.add(dec.ok ? 'correct' : 'wrong');
-            if (dec.ok) { advTotalScore += 25; advUpdateScore(); tone([523, 659, 784, 1046]); advShowFb('success', '<b>✅ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why)); }
-            else {
-              tone([330, 262]); advShowFb('warning', '<b>⚠️ ' + advEsc(dec.name) + ':</b> ' + advEsc(dec.why));
-              setTimeout(function () { document.querySelectorAll('.adv-dec-card').forEach(function (c, ci) { if (area.decisions[ci].ok) c.classList.add('correct'); }); }, 1200);
-            }
-            advShowBtn('advNextStepBtn', true); advSetText('advNextStepBtn', 'Pertimbangkan 4 Dimensi →');
-            document.getElementById('advNextStepBtn').onclick = function () { advRunStep(4); };
-          };
-        });
+      window.advStep_gate_decide = function (area, step, stepIdx) {
+        advSetupDecisionStep(
+          area, stepIdx, 'Pertimbangkan 4 Dimensi →',
+          'Pilih tindakan PALING TEPAT untuk mengatasi korosi pada engsel dan roda rel gerbang yang bergerak setiap hari!',
+          'Efek'
+        );
       };
 
-      window.advStep_gate_consider = function (area) {
+      window.advStep_gate_consider = function (area, step, stepIdx) {
         advRenderHotspots(false);
-        advSustainAnswers = {};
         var pillars = area.sustainPillars;
-        advSetText('advActivityInstruction', 'Untuk setiap dimensi keberlanjutan, pilih pernyataan yang paling tepat menggambarkan keunggulan pelumasan gemuk tahan air:');
-        function renderPillars() {
+        var alreadyDone = !!advStepCompleted[step.id];
+        if (!alreadyDone) advSustainAnswers = {};
+        else pillars.forEach(function (p, pi) { advSustainAnswers[pi] = p.correct; });
+        var pillarAwarded = {};
+        advSetText('advActivityInstruction', 'Untuk setiap dimensi keberlanjutan, pilih pernyataan yang paling tepat menggambarkan keunggulan pelumasan gemuk tahan air, lalu tekan "Kirim Jawaban":');
+        function renderPillars(gradedMap) {
           var html = pillars.map(function (p, pi) {
-            var answered = advSustainAnswers[pi] !== undefined;
             return '<div style="margin-bottom:14px;"><b style="font-size:0.85rem;">' + p.icon + ' ' + advEsc(p.name) + ':</b><br>' +
               '<div style="font-size:0.78rem;color:#5a2e04;margin:3px 0 5px;">' + advEsc(p.q) + '</div>' +
               p.opts.map(function (opt, oi) {
                 var isAns = advSustainAnswers[pi] === oi;
-                var cls = isAns ? (oi === p.correct ? 'matched' : 'error') : '';
-                return '<div class="adv-id-item ' + cls + '" data-pi="' + pi + '" data-oi="' + oi + '" style="text-align:left;padding:7px 10px;margin-bottom:4px;cursor:' + (answered ? 'default' : 'pointer') + ';font-size:0.8rem;">' + advEsc(opt) + '</div>';
+                var cls = '';
+                if (isAns) {
+                  cls = (gradedMap && gradedMap[pi]) ? (oi === p.correct ? 'matched' : 'error') : 'selected';
+                }
+                return '<div class="adv-id-item ' + cls + '" data-pi="' + pi + '" data-oi="' + oi + '" style="text-align:left;padding:7px 10px;margin-bottom:4px;cursor:' + (alreadyDone ? 'default' : 'pointer') + ';font-size:0.8rem;">' + advEsc(opt) + '</div>';
               }).join('') + '</div>';
           }).join('');
           document.getElementById('advPillarContent').innerHTML = html;
-          document.querySelectorAll('.adv-id-item[data-pi]').forEach(function (el) {
-            var pi = +el.dataset.pi;
-            if (advSustainAnswers[pi] !== undefined) return;
-            el.onclick = function () {
-              var oi = +el.dataset.oi;
-              advSustainAnswers[pi] = oi;
-              if (oi === pillars[pi].correct) { advTotalScore += 5; advUpdateScore(); tone([554, 659]); }
-              else tone([330, 262]);
-              renderPillars();
-              if (Object.keys(advSustainAnswers).length === pillars.length) {
-                var allRight = pillars.every(function (p2, pi2) { return advSustainAnswers[pi2] === p2.correct; });
-                if (allRight) advShowFb('success', '<b>♻️ Pemahaman Keberlanjutan Sempurna!</b> Pelumasan berkala adalah solusi 4 dimensi: sangat efektif untuk komponen bergerak, biaya murah, perlu diulang tiap 3-6 bulan, dan sangat ramah lingkungan dengan mencegah pembuangan komponen logam bekas. Mendukung SDG 12!');
-                else advShowFb('info', '<b>💡 Semua Dimensi Dijawab.</b> Pelumasan gemuk kalsium/litium unggul di SEMUA dimensi: efektif menolak air secara hidrofobik, sangat murah, cukup 3-6 bulan sekali, dan mencegah limbah logam. Periksa jawaban yang masih merah.');
-                advShowBtn('advNextStepBtn', true); advSetText('advNextStepBtn', 'Lihat Hasil →');
-                document.getElementById('advNextStepBtn').onclick = function () { advRunStep(5); };
-              }
-            };
-          });
+          if (!alreadyDone) {
+            document.querySelectorAll('.adv-id-item[data-pi]').forEach(function (el) {
+              el.onclick = function () {
+                var pi = +el.dataset.pi, oi = +el.dataset.oi;
+                advSustainAnswers[pi] = oi;
+                tone([440, 523]);
+                renderPillars(null);
+              };
+            });
+          }
         }
         advSetContent('advActivityContent', '<div id="advPillarContent"></div>');
-        renderPillars();
-        advShowBtn('advCheckBtn', false); advShowBtn('advNextStepBtn', false);
+        if (alreadyDone) {
+          var allGraded = {};
+          pillars.forEach(function (p, pi) { allGraded[pi] = true; });
+          renderPillars(allGraded);
+          advShowBtn('advCheckBtn', false);
+          advUnlockNext(stepIdx, 'Lihat Hasil →');
+          advShowFb('success', '<b>♻️ Analisis Keberlanjutan Tersimpan.</b> Kamu dapat melihat hasil akhir.');
+          return;
+        }
+        renderPillars(null);
+        advLockNext('Lihat Hasil →');
+        advShowBtn('advCheckBtn', true);
+        document.getElementById('advCheckBtn').onclick = function () {
+          var ansCount = Object.keys(advSustainAnswers).length;
+          if (ansCount < pillars.length) {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Belum Lengkap!</b> Pilih jawaban untuk keempat dimensi keberlanjutan terlebih dahulu (' + ansCount + '/' + pillars.length + '), lalu tekan <b>📩 Kirim Jawaban</b>.');
+            return;
+          }
+          var gradedMap = {};
+          var rightCount = 0;
+          pillars.forEach(function (p, pi) {
+            gradedMap[pi] = true;
+            if (advSustainAnswers[pi] === p.correct) {
+              rightCount++;
+              if (!pillarAwarded[pi]) {
+                pillarAwarded[pi] = true;
+                advTotalScore += 5;
+                advUpdateScore();
+              }
+            }
+          });
+          renderPillars(gradedMap);
+          advSaveAnswer(area.id, step.id, Object.assign({}, advSustainAnswers));
+          if (rightCount === pillars.length) {
+            alreadyDone = true;
+            tone([523, 659, 784, 1046]);
+            advShowFb('success', '<b>♻️ Pemahaman Keberlanjutan Sempurna!</b> Pelumasan berkala adalah solusi 4 dimensi: sangat efektif untuk komponen bergerak, biaya murah, perlu diulang tiap 3-6 bulan, dan sangat ramah lingkungan dengan mencegah pembuangan komponen logam bekas. Mendukung SDG 12!');
+            advShowBtn('advCheckBtn', false);
+            advUnlockNext(stepIdx, 'Lihat Hasil →');
+          } else {
+            tone([330, 262]);
+            advShowFb('warning', '<b>⚠️ Masih Ada Dimensi yang Keliru</b> (' + rightCount + '/' + pillars.length + ' benar). Perhatikan pilihan berwarna merah, ubah jawaban pada dimensi tersebut, lalu tekan <b>📩 Kirim Jawaban</b> lagi!');
+          }
+        };
       };
 
       window.advStep_gate_result = function (area) { advShowResult(area); };
@@ -7995,6 +8206,8 @@
       function openAdvArea(areaKey) {
         curAdvArea = areaKey;
         curAdvStep = 0;
+        advMaxUnlockedStep = 1;
+        advStepCompleted = {};
         advTotalScore = 0;
         advTagged = {};
         advSustainAnswers = {};
@@ -8026,8 +8239,13 @@
         // Show hint then fade
         var hint = document.getElementById('advRotateHint');
         if (hint) { hint.style.animation = 'none'; void hint.offsetWidth; hint.style.animation = 'hintFade 3.5s ease-in-out forwards'; }
-        if (isDone) { advRenderSteps(); advShowResult(area); }
-        else advRunStep(0);
+        if (isDone) {
+          advMaxUnlockedStep = area.steps.length - 1;
+          curAdvStep = area.steps.length - 1;
+          area.steps.forEach(function (s) { advStepCompleted[s.id] = true; });
+          advRenderSteps();
+          advShowResult(area);
+        } else advRunStep(0);
       }
 
 
